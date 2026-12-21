@@ -55,6 +55,7 @@ final class FCLMainActivityController: UIViewController {
         let availMB = Int(fcl_ios_available_memory_bytes() / (1024 * 1024))
         maxMemoryMB = max(512, min(4096, availMB / 2))
 
+        FCLAndroidUIKitBridge.setRootContainerView(view)
         setupWallpaperAndSurface()
         inflateUpstreamFCLMainActivity()
         selectTab("home")
@@ -113,7 +114,6 @@ final class FCLMainActivityController: UIViewController {
             root.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
 
-        // Keep original FCL translucent frosted panels (ui_bg_color / right_menu_color)
         if let leftMenu = layout.findViewById("left_menu") {
             leftMenu.backgroundColor = isDarkMode
                 ? UIColor(white: 0.12, alpha: 0.65)
@@ -137,7 +137,6 @@ final class FCLMainActivityController: UIViewController {
         uiLayoutContainer = layout.findViewById("ui_layout")
         dynamicIsland = layout.findViewById("title", as: FCLDynamicIslandView.self)
 
-        // Right Menu: Account
         if let avatar = layout.findViewById("avatar", as: UIImageView.self) {
             avatar.image = loader.drawableImage(named: "@drawable/img_app")
             avatar.layer.cornerRadius = 8
@@ -153,7 +152,6 @@ final class FCLMainActivityController: UIViewController {
             accountCard.isUserInteractionEnabled = true
         }
 
-        // Right Menu: Version Card
         if let versionCard = layout.findViewById("version_card") {
             versionCard.backgroundColor = isDarkMode ? UIColor.white.withAlphaComponent(0.10) : UIColor.white.withAlphaComponent(0.60)
             versionCard.layer.cornerRadius = 8
@@ -179,11 +177,10 @@ final class FCLMainActivityController: UIViewController {
             progress.isHidden = true
         }
 
-        // Right Menu: Launch Button (`start`)
         startButtonView = layout.findViewById("start")
         startLabel = layout.findViewById("text_start", as: UILabel.self)
         if let startBtn = startButtonView {
-            startBtn.backgroundColor = UIColor(red: 0.467, green: 0.592, blue: 0.812, alpha: 0.92) // #7797CF
+            startBtn.backgroundColor = UIColor(red: 0.467, green: 0.592, blue: 0.812, alpha: 0.92)
             startBtn.layer.cornerRadius = 8
             startLabel?.textColor = .white
             if let iconStart = layout.findViewById("icon_start", as: UIImageView.self) {
@@ -247,13 +244,13 @@ final class FCLMainActivityController: UIViewController {
             "-Dfcl.renderer=\(renderer.id)",
             "-Dfcl.renderer.api=\(renderer.apiFamily)",
             "-cp", fclJar,
-            "-version"
+            "com.fclios.FCLBootstrap"
         ]
 
         do {
             try FCLInProcessJVM.launch(withJavaHome: javaHome, arguments: args)
             startLabel?.text = "运行中..."
-            showToast("已通过 \(renderer.name) [\(renderer.apiFamily)] 启动 OpenJDK 17")
+            showToast("已通过 \(renderer.name) [\(renderer.apiFamily)] 启动 FCLBootstrap (OpenJDK 17)")
         } catch {
             showToast("JVM 启动失败：\(error.localizedDescription)")
         }
@@ -267,7 +264,7 @@ final class FCLMainActivityController: UIViewController {
         }
     }
 
-    // MARK: - Real Upstream XML Page Inflater (ui_main / ui_manage / ui_download / ui_controller / ui_multiplayer / ui_setting)
+    // MARK: - Real Upstream XML Page Inflater
 
     private func selectTab(_ tabId: String) {
         currentTab = tabId
@@ -348,7 +345,7 @@ final class FCLMainActivityController: UIViewController {
             let renderManageTab: (Int) -> Void = { [weak self] idx in
                 guard let self = self else { return }
                 contentArea.subviews.forEach { $0.removeFromSuperview() }
-                let panel = (idx == 0) ? self.buildSettingTabContent(index: 0) : self.buildSimpleFCLCard(title: "版本目录 (.minecraft/versions)", body: "当前版本：\(self.selectedVersion)\n上游 fclcore-all.jar 已编译打包，可直接接入版本扫描与启动。")
+                let panel = (idx == 0) ? self.buildSettingTabContent(index: 0) : self.buildSimpleFCLCard(title: "版本目录 (.minecraft/versions)", body: "当前版本：\(self.selectedVersion)\n上游 fclcore-all.jar 已编译打包，由同进程 OpenJDK 17 (FCLBootstrap) 直接接入。")
                 panel.translatesAutoresizingMaskIntoConstraints = false
                 contentArea.addSubview(panel)
                 NSLayoutConstraint.activate([
@@ -385,8 +382,6 @@ final class FCLMainActivityController: UIViewController {
         }
     }
 
-    // MARK: - FCL Native Settings Tabs (Real ES / Vulkan Renderers + Launcher Settings)
-
     private func buildSettingTabContent(index: Int) -> UIView {
         let scroll = UIScrollView()
         scroll.backgroundColor = isDarkMode ? UIColor(white: 0.12, alpha: 0.78) : UIColor(white: 0.98, alpha: 0.86)
@@ -411,7 +406,6 @@ final class FCLMainActivityController: UIViewController {
         let themeColor = UIColor(red: 0.467, green: 0.592, blue: 0.812, alpha: 1.0)
 
         if index == 0 {
-            // 全局游戏设置：FCL 原版渲染器选择（OpenGL ES 后端 + Vulkan 后端）
             let header = UILabel()
             header.text = "渲染器选择（OpenGL ES / Vulkan 后端）"
             header.font = .systemFont(ofSize: 15, weight: .bold)
@@ -446,7 +440,6 @@ final class FCLMainActivityController: UIViewController {
                 stack.addArrangedSubview(btn)
             }
         } else if index == 1 {
-            // 启动器设置
             let jit = fcl_ios_is_jit_enabled()
             let mem = Int(fcl_ios_available_memory_bytes() / (1024 * 1024))
 
@@ -477,8 +470,8 @@ final class FCLMainActivityController: UIViewController {
             lbl.font = .systemFont(ofSize: 13)
             lbl.textColor = textColor
             lbl.text = index == 2
-                ? "内置运行时组件：\n• OpenJDK 17 (iOS arm64 同进程)\n• ANGLE (libEGL / libGLESv2 OpenGL ES 后端)\n• MoltenVK v1.4.2 (Vulkan 后端)\n• 上游 FoldCraftLauncher fclcore-all.jar (539 类，零 DEX)"
-                : "Fold Craft Launcher · iOS 原生移植版\n上游仓库：FCL-Team/FoldCraftLauncher\n界面引擎：iOS 原生 Android XML + VectorDrawable（零 DEX 解析）"
+                ? "内置运行时组件：\n• OpenJDK 17 (iOS arm64 同进程 + JNI UIKit 桥接)\n• ANGLE (libEGL / libGLESv2 OpenGL ES 后端)\n• MoltenVK v1.4.2 (Vulkan 后端)\n• 上游 FoldCraftLauncher fclcore-all.jar (539 类，零 DEX)"
+                : "Fold Craft Launcher · iOS 原生移植版\n上游仓库：FCL-Team/FoldCraftLauncher\n界面引擎：JNI android.view→UIKit 桥接 + 原生 XML 引擎（零 DEX）"
             stack.addArrangedSubview(lbl)
         }
 

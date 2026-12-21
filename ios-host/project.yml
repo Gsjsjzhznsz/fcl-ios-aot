@@ -19,6 +19,10 @@ targets:
         SWIFT_OBJC_BRIDGING_HEADER: Sources/FCLiOS-Bridging-Header.h
         ENABLE_BITCODE: NO
         ARCHS: arm64
+        HEADER_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(JAVA_HOME)/include"
+          - "$(JAVA_HOME)/include/darwin"
         LD_RUNPATH_SEARCH_PATHS:
           - "$(inherited)"
           - "@executable_path/Frameworks"
@@ -31,6 +35,7 @@ targets:
         OTHER_LDFLAGS:
           - "$(inherited)"
           - "-ObjC"
+          - "-Wl,-export_dynamic"
     dependencies:
       - sdk: Metal.framework
       - sdk: MetalKit.framework

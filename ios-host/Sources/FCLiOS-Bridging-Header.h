@@ -4,5 +4,6 @@
 #import "Runtime/StikDebugJIT.h"
 #import "Runtime/GraphicsBridge.h"
 #import "Runtime/InProcessJVM.h"
+#import "Runtime/AndroidUIKitBridge.h"
 
 #endif
