@@ -1,4 +1,5 @@
 package com.tungsten.fclcore.mod;
+import java.io.IOException;
 import java.lang.reflect.Type;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
@@ -13,15 +14,23 @@ public final class RemoteModCache {
     private static final ConcurrentHashMap<String, Object> CACHE = new ConcurrentHashMap<>();
 
     @SuppressWarnings("unchecked")
-    public <T> T getOrFetch(String key, long ttlMillis, Type type, Callable<T> fetcher) throws Exception {
+    public static <T> T getOrFetch(String key, long ttlMillis, Type type, Callable<T> fetcher) throws IOException {
         Object cached = CACHE.get(key);
         if (cached != null) return (T) cached;
-        T result = fetcher.call();
-        if (result != null) CACHE.put(key, result);
-        return result;
+        try {
+            T result = fetcher.call();
+            if (result != null) CACHE.put(key, result);
+            return result;
+        } catch (IOException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IOException(e);
+        }
     }
 
-    public void clear() {
+    public static void clear() {
         CACHE.clear();
     }
 }
