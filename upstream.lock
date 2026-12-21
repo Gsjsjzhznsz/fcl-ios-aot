@@ -1,0 +1,5 @@
+# Upstream FoldCraftLauncher pin for reproducible patching
+UPSTREAM_REPO=https://github.com/FCL-Team/FoldCraftLauncher.git
+UPSTREAM_BRANCH=main
+# Optionally pin a specific commit SHA for CI stability (leave empty to track latest branch HEAD)
+UPSTREAM_COMMIT=

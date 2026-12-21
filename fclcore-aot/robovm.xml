@@ -1,0 +1,18 @@
+<config>
+  <executableName>FclCoreAOT</executableName>
+  <mainClass>com.tungsten.fclcore.ios.FclIosBridge</mainClass>
+  <os>ios</os>
+  <arch>arm64</arch>
+  <target>ios</target>
+  <frameworkTargets>
+    <target>iphoneos</target>
+  </frameworkTargets>
+  <forceLinkClasses>
+    <pattern>com.tungsten.fclcore.ios.**</pattern>
+    <pattern>com.tungsten.fclcore.auth.**</pattern>
+    <pattern>com.tungsten.fclcore.download.**</pattern>
+    <pattern>com.tungsten.fclcore.game.**</pattern>
+    <pattern>com.tungsten.fclcore.launch.**</pattern>
+    <pattern>com.tungsten.fclcore.mod.**</pattern>
+  </forceLinkClasses>
+</config>

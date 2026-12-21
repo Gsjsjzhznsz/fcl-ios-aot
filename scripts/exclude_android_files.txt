@@ -1,0 +1,3 @@
+# Relative paths (under com/tungsten/fclcore/) to exclude from pure-Java AOT compilation
+# Add any Android-SDK-coupled files discovered during upstream sync here,
+# and provide matching minimal iOS shims under fclcore-aot/src/main/java/

@@ -1,0 +1,42 @@
+name: FCLiOS
+options:
+  bundleIdPrefix: com.fclios
+  deploymentTarget:
+    iOS: "15.5"
+  xcodeVersion: "16.0"
+
+targets:
+  FCLiOS:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.fclios.launcher
+        INFOPLIST_FILE: Info.plist
+        CODE_SIGN_ENTITLEMENTS: FCLiOS.entitlements
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/FCLiOS-Bridging-Header.h
+        ENABLE_BITCODE: NO
+        ARCHS: arm64
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+        FRAMEWORK_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(PROJECT_DIR)/Frameworks"
+        LIBRARY_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(PROJECT_DIR)/Libraries"
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-ObjC"
+    dependencies:
+      - sdk: Metal.framework
+      - sdk: MetalKit.framework
+      - sdk: QuartzCore.framework
+      - sdk: UIKit.framework
+      - sdk: AVFoundation.framework
+      - sdk: AudioToolbox.framework
+      - sdk: CoreGraphics.framework
+      - sdk: Foundation.framework
