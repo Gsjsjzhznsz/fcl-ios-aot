@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       skip_aot_build:
-        description: "Skip fclcore-aot compile (test iOS host shell + IPA packaging only)"
+        description: "Skip fclcore-aot compile (test iOS host shell + runtime bundling only)"
         required: false
         default: "false"
         type: string
@@ -32,19 +32,46 @@ jobs:
           chmod +x scripts/sync_upstream.sh scripts/export_patches.sh
           ./scripts/sync_upstream.sh
 
-      - name: Build fclcore-aot bridge jar (Zero DEX)
+      - name: Build real upstream fclcore fatJar (Zero DEX)
         if: ${{ github.event.inputs.skip_aot_build != 'true' }}
         working-directory: fclcore-aot
         run: |
           gradle --version || brew install gradle
-          gradle jar
+          gradle fatJar
 
-      - name: Stage prebuilt iOS runtime frameworks (ANGLE / MoltenVK / OpenJDK-iOS)
+      - name: Download & stage prebuilt iOS arm64 runtimes (OpenJDK + ANGLE + MoltenVK + GL4ES)
         run: |
-          mkdir -p ios-host/Frameworks ios-host/Resources/java_runtimes
-          if [ -f fclcore-aot/build/libs/fclcore-aot-0.1.0.jar ]; then
-            cp fclcore-aot/build/libs/fclcore-aot-0.1.0.jar ios-host/Resources/fclcore-aot.jar
+          set -euo pipefail
+          mkdir -p ios-host/Frameworks ios-host/Resources/java_runtimes /tmp/ios-runtimes
+
+          echo "==> Fetching PojavLauncher iOS v2.2 prebuilt OpenJDK + MetalANGLE + GL4ES/OpenAL..."
+          curl -fSL -o /tmp/ios-runtimes/pojav-ios.ipa             https://github.com/PojavLauncherTeam/PojavLauncher_iOS/releases/download/v2.2/net.kdt.pojavlauncher-2.2-ios.ipa
+          unzip -q /tmp/ios-runtimes/pojav-ios.ipa -d /tmp/ios-runtimes/pojav
+          POJAV_APP=$(find /tmp/ios-runtimes/pojav/Payload -maxdepth 1 -name "*.app" | head -n 1)
+
+          if [ -d "$POJAV_APP/Frameworks" ]; then
+            cp -R "$POJAV_APP/Frameworks/"* ios-host/Frameworks/ || true
           fi
+          if [ -d "$POJAV_APP/java_runtimes" ]; then
+            cp -R "$POJAV_APP/java_runtimes/"* ios-host/Resources/java_runtimes/ || true
+          fi
+
+          echo "==> Fetching latest KhronosGroup MoltenVK v1.4.2 (iOS)..."
+          curl -fSL -o /tmp/ios-runtimes/MoltenVK-ios.tar             https://github.com/KhronosGroup/MoltenVK/releases/download/v1.4.2/MoltenVK-ios.tar
+          mkdir -p /tmp/ios-runtimes/mvk
+          tar -xf /tmp/ios-runtimes/MoltenVK-ios.tar -C /tmp/ios-runtimes/mvk
+          MVK_DYLIB=$(find /tmp/ios-runtimes/mvk -name "libMoltenVK.dylib" | grep -i ios | head -n 1 || true)
+          if [ -n "$MVK_DYLIB" ]; then
+            cp -f "$MVK_DYLIB" ios-host/Frameworks/libMoltenVK.dylib
+            echo "    Bundled latest MoltenVK v1.4.2: $MVK_DYLIB"
+          fi
+
+          if [ -f fclcore-aot/build/libs/fclcore-all-0.1.0.jar ]; then
+            cp fclcore-aot/build/libs/fclcore-all-0.1.0.jar ios-host/Resources/fclcore-all.jar
+          fi
+
+          echo "==> Staged Frameworks & Runtimes summary:"
+          du -sh ios-host/Frameworks ios-host/Resources/java_runtimes || true
 
       - name: Generate Xcode project via XcodeGen
         working-directory: ios-host
@@ -65,19 +92,19 @@ jobs:
             CONFIGURATION_BUILD_DIR="$PWD/build/Release-iphoneos" \
             build
 
-      - name: Package unsigned IPA
+      - name: Package full unsigned IPA
         run: |
           mkdir -p dist/Payload
           cp -R ios-host/build/Release-iphoneos/FCLiOS.app dist/Payload/
-          if [ -d ios-host/Frameworks ] && [ "$(ls -A ios-host/Frameworks)" ]; then
-            mkdir -p dist/Payload/FCLiOS.app/Frameworks
-            cp -R ios-host/Frameworks/* dist/Payload/FCLiOS.app/Frameworks/
-          fi
-          if [ -f ios-host/Resources/fclcore-aot.jar ]; then
-            cp ios-host/Resources/fclcore-aot.jar dist/Payload/FCLiOS.app/
+          mkdir -p dist/Payload/FCLiOS.app/Frameworks dist/Payload/FCLiOS.app/java_runtimes
+          cp -R ios-host/Frameworks/* dist/Payload/FCLiOS.app/Frameworks/ || true
+          cp -R ios-host/Resources/java_runtimes/* dist/Payload/FCLiOS.app/java_runtimes/ || true
+          if [ -f ios-host/Resources/fclcore-all.jar ]; then
+            cp ios-host/Resources/fclcore-all.jar dist/Payload/FCLiOS.app/
           fi
           cd dist
           zip -qry FCLiOS-unsigned.ipa Payload
+          ls -lh FCLiOS-unsigned.ipa
 
       - name: Upload FCLiOS-unsigned.ipa artifact
         uses: actions/upload-artifact@v4

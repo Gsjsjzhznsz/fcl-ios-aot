@@ -38,9 +38,14 @@
         setenv("ANGLE_DEFAULT_PLATFORM", "metal", 1);
         setenv("LIBGL_ES", "3", 1);
 
+        NSString *metalAnglePath = [frameworksDir stringByAppendingPathComponent:@"MetalANGLE.framework/MetalANGLE"];
+        if (!self.eglHandle && [[NSFileManager defaultManager] fileExistsAtPath:metalAnglePath]) {
+            self.eglHandle = dlopen(metalAnglePath.UTF8String, RTLD_NOW | RTLD_GLOBAL);
+            self.glesHandle = self.eglHandle;
+        }
+
         NSString *eglPath = [frameworksDir stringByAppendingPathComponent:@"libEGL.framework/libEGL"];
         NSString *glesPath = [frameworksDir stringByAppendingPathComponent:@"libGLESv2.framework/libGLESv2"];
-
         if (!self.eglHandle && [[NSFileManager defaultManager] fileExistsAtPath:eglPath]) {
             self.eglHandle = dlopen(eglPath.UTF8String, RTLD_NOW | RTLD_GLOBAL);
         }
@@ -52,7 +57,7 @@
             if (error) {
                 *error = [NSError errorWithDomain:@"FCLGraphicsBridge"
                                              code:1001
-                                         userInfo:@{NSLocalizedDescriptionKey: @"ANGLE frameworks (libEGL/libGLESv2) not found in App Frameworks."}];
+                                         userInfo:@{NSLocalizedDescriptionKey: @"ANGLE / MetalANGLE frameworks not found in App Frameworks."}];
             }
             return NO;
         }

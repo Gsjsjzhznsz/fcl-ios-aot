@@ -37,23 +37,31 @@ else
 fi
 
 echo "==> [3/4] Locating com.tungsten.fclcore source tree..."
-# FCL merged FCLCore into FCL/ in late 2026; support both layouts automatically
 if [ -d "$UPSTREAM_DIR/FCL/src/main/java/com/tungsten/fclcore" ]; then
-  CORE_SRC="$UPSTREAM_DIR/FCL/src/main/java/com/tungsten/fclcore"
+  JAVA_ROOT="$UPSTREAM_DIR/FCL/src/main/java"
 elif [ -d "$UPSTREAM_DIR/FCLCore/src/main/java/com/tungsten/fclcore" ]; then
-  CORE_SRC="$UPSTREAM_DIR/FCLCore/src/main/java/com/tungsten/fclcore"
+  JAVA_ROOT="$UPSTREAM_DIR/FCLCore/src/main/java"
 else
   echo "ERROR: Could not locate com/tungsten/fclcore in upstream repository." >&2
   exit 1
 fi
-echo "    Found core sources at: $CORE_SRC"
+echo "    Found core sources at: $JAVA_ROOT/com/tungsten/fclcore"
 
-echo "==> [4/4] Extracting pure-Java fclcore for AOT compilation (Zero DEX)..."
+echo "==> [4/4] Extracting pure-Java/Kotlin fclcore + hmcl util + ZipFileSystem..."
 rm -rf "$EXTRACT_DIR"
 mkdir -p "$EXTRACT_DIR/com/tungsten"
-cp -R "$CORE_SRC" "$EXTRACT_DIR/com/tungsten/fclcore"
+cp -R "$JAVA_ROOT/com/tungsten/fclcore" "$EXTRACT_DIR/com/tungsten/fclcore"
 
-# Remove explicitly excluded Android-only files
+if [ -d "$JAVA_ROOT/org/jackhuang/hmcl" ]; then
+  mkdir -p "$EXTRACT_DIR/org/jackhuang"
+  cp -R "$JAVA_ROOT/org/jackhuang/hmcl" "$EXTRACT_DIR/org/jackhuang/hmcl"
+fi
+
+if [ -d "$UPSTREAM_DIR/ZipFileSystem/src/main/java/com/sun/nio/zipfs" ]; then
+  mkdir -p "$EXTRACT_DIR/com/sun/nio"
+  cp -R "$UPSTREAM_DIR/ZipFileSystem/src/main/java/com/sun/nio/zipfs" "$EXTRACT_DIR/com/sun/nio/zipfs"
+fi
+
 if [ -f "$ROOT_DIR/scripts/exclude_android_files.txt" ]; then
   while IFS= read -r relpath; do
     [[ -z "$relpath" || "$relpath" =~ ^# ]] && continue
