@@ -1,20 +1,11 @@
-# Only exclude Android-Service / Room / Bitmap / Android-process-launcher files.
-# All other 530+ com.tungsten.fclcore files compile directly from upstream via thin iOS shims!
-auth/offline/Texture.java
-download/DefaultCacheRepository.java
+# Replaced by iOS shims in fclcore-aot/src/main/java/
 download/InstallerProcessRunner.kt
 download/ProcessService.kt
-download/forge/ForgeNewInstallTask.java
-download/neoforge/NeoForgeOldInstallTask.java
-download/optifine/OptiFineInstallTask.java
-game/JavaVersion.kt
-game/LaunchOptions.java
-game/World.java
-launch/CacioJavaArgs.java
-launch/DefaultLauncher.java
 mod/ModCacheDao.kt
 mod/ModCacheDatabase.kt
 mod/ModCacheEntity.kt
 mod/RemoteModCache.kt
-util/png/fakefx/PNGFakeFXUtils.java
-util/skin/NormalizedSkin.java
+# Android-specific process launch / World bitmap glue (to be wired to InProcessJVM.m next)
+launch/CacioJavaArgs.java
+launch/DefaultLauncher.java
+game/World.java
