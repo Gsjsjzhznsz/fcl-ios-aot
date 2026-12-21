@@ -54,7 +54,7 @@ struct ContentView: View {
                         Section(header: Text("图形后端")) {
                             Picker("渲染管线", selection: $selectedBackend) {
                                 Text("OpenGL ES (ANGLE → Metal)").tag(FCLRendererBackend.ANGLE)
-                                Text("Vulkan (MoltenVK → Metal)").tag(FCLRendererBackend.MoltenVK)
+                                Text("Vulkan (MoltenVK → Metal)").tag(FCLRendererBackend.moltenVK)
                             }
                             .pickerStyle(.segmented)
                         }
