@@ -6,9 +6,10 @@ source "$ROOT_DIR/upstream.lock"
 
 UPSTREAM_DIR="$ROOT_DIR/upstream/FoldCraftLauncher"
 EXTRACT_DIR="$ROOT_DIR/build/extracted-fclcore/src/main/java"
+RES_OUT_DIR="$ROOT_DIR/build/fcl-res"
 PATCH_DIR="$ROOT_DIR/patches"
 
-echo "==> [1/4] Syncing upstream FoldCraftLauncher ($UPSTREAM_BRANCH)..."
+echo "==> [1/5] Syncing upstream FoldCraftLauncher ($UPSTREAM_BRANCH)..."
 if [ ! -d "$UPSTREAM_DIR/.git" ]; then
   mkdir -p "$(dirname "$UPSTREAM_DIR")"
   git clone --depth 1 --branch "$UPSTREAM_BRANCH" "$UPSTREAM_REPO" "$UPSTREAM_DIR"
@@ -23,7 +24,7 @@ if [ -n "${UPSTREAM_COMMIT:-}" ]; then
   git -C "$UPSTREAM_DIR" checkout --force "$UPSTREAM_COMMIT"
 fi
 
-echo "==> [2/4] Applying patches from $PATCH_DIR..."
+echo "==> [2/5] Applying patches from $PATCH_DIR..."
 shopt -s nullglob
 PATCHES=("$PATCH_DIR"/*.patch)
 if [ ${#PATCHES[@]} -eq 0 ]; then
@@ -36,7 +37,7 @@ else
   done
 fi
 
-echo "==> [3/4] Locating com.tungsten.fclcore source tree..."
+echo "==> [3/5] Locating com.tungsten.fclcore source tree..."
 if [ -d "$UPSTREAM_DIR/FCL/src/main/java/com/tungsten/fclcore" ]; then
   JAVA_ROOT="$UPSTREAM_DIR/FCL/src/main/java"
 elif [ -d "$UPSTREAM_DIR/FCLCore/src/main/java/com/tungsten/fclcore" ]; then
@@ -47,7 +48,7 @@ else
 fi
 echo "    Found core sources at: $JAVA_ROOT/com/tungsten/fclcore"
 
-echo "==> [4/4] Extracting pure-Java/Kotlin fclcore + hmcl util + ZipFileSystem..."
+echo "==> [4/5] Extracting pure-Java/Kotlin fclcore + hmcl util + ZipFileSystem..."
 rm -rf "$EXTRACT_DIR"
 mkdir -p "$EXTRACT_DIR/com/tungsten"
 cp -R "$JAVA_ROOT/com/tungsten/fclcore" "$EXTRACT_DIR/com/tungsten/fclcore"
@@ -72,5 +73,16 @@ if [ -f "$ROOT_DIR/scripts/exclude_android_files.txt" ]; then
     fi
   done < "$ROOT_DIR/scripts/exclude_android_files.txt"
 fi
+
+echo "==> [5/5] Extracting upstream FCL Android UI resources (layout, drawable, values)..."
+rm -rf "$RES_OUT_DIR"
+mkdir -p "$RES_OUT_DIR"
+UPSTREAM_RES="$UPSTREAM_DIR/FCL/src/main/res"
+for sub in layout drawable values values-zh values-zh-rCN values-zh-rHK values-zh-rTW values-night; do
+  if [ -d "$UPSTREAM_RES/$sub" ]; then
+    cp -R "$UPSTREAM_RES/$sub" "$RES_OUT_DIR/$sub"
+  fi
+done
+echo "    Extracted FCL UI resources to: $RES_OUT_DIR"
 
 echo "==> Sync & extraction complete. Upstream HEAD: $(git -C "$UPSTREAM_DIR" rev-parse --short HEAD)"
