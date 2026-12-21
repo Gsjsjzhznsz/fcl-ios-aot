@@ -32,19 +32,19 @@ jobs:
           chmod +x scripts/sync_upstream.sh scripts/export_patches.sh
           ./scripts/sync_upstream.sh
 
-      - name: Build fclcore AOT for iOS arm64 (MobiVM / Zero DEX)
+      - name: Build fclcore-aot bridge jar (Zero DEX)
         if: ${{ github.event.inputs.skip_aot_build != 'true' }}
         working-directory: fclcore-aot
         run: |
           gradle --version || brew install gradle
-          gradle compileJava
-          # Once android.* shims for your target FCL commit are complete, enable framework emission:
-          # gradle createFramework
+          gradle jar
 
       - name: Stage prebuilt iOS runtime frameworks (ANGLE / MoltenVK / OpenJDK-iOS)
         run: |
           mkdir -p ios-host/Frameworks ios-host/Resources/java_runtimes
-          echo "Place or curl ANGLE (libEGL.framework, libGLESv2.framework), libMoltenVK.dylib, and iOS OpenJDK here."
+          if [ -f fclcore-aot/build/libs/fclcore-aot-0.1.0.jar ]; then
+            cp fclcore-aot/build/libs/fclcore-aot-0.1.0.jar ios-host/Resources/fclcore-aot.jar
+          fi
 
       - name: Generate Xcode project via XcodeGen
         working-directory: ios-host
@@ -53,16 +53,28 @@ jobs:
       - name: Build unsigned FCLiOS.app (arm64)
         working-directory: ios-host
         run: |
-          xcodebuild             -project FCLiOS.xcodeproj             -scheme FCLiOS             -configuration Release             -sdk iphoneos             -arch arm64             CODE_SIGNING_ALLOWED=NO             CODE_SIGNING_REQUIRED=NO             CODE_SIGN_IDENTITY=""             CONFIGURATION_BUILD_DIR="$PWD/build/Release-iphoneos"             build
+          xcodebuild \
+            -project FCLiOS.xcodeproj \
+            -scheme FCLiOS \
+            -configuration Release \
+            -sdk iphoneos \
+            -arch arm64 \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CONFIGURATION_BUILD_DIR="$PWD/build/Release-iphoneos" \
+            build
 
       - name: Package unsigned IPA
         run: |
           mkdir -p dist/Payload
           cp -R ios-host/build/Release-iphoneos/FCLiOS.app dist/Payload/
-          # Bundle prebuilt frameworks if present
           if [ -d ios-host/Frameworks ] && [ "$(ls -A ios-host/Frameworks)" ]; then
             mkdir -p dist/Payload/FCLiOS.app/Frameworks
             cp -R ios-host/Frameworks/* dist/Payload/FCLiOS.app/Frameworks/
+          fi
+          if [ -f ios-host/Resources/fclcore-aot.jar ]; then
+            cp ios-host/Resources/fclcore-aot.jar dist/Payload/FCLiOS.app/
           fi
           cd dist
           zip -qry FCLiOS-unsigned.ipa Payload

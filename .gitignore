@@ -1,0 +1,7 @@
+upstream/
+build/
+fclcore-aot/build/
+fclcore-aot/.gradle/
+ios-host/build/
+ios-host/FCLiOS.xcodeproj/
+dist/

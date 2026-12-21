@@ -14,7 +14,7 @@ NS_ASSUME_NONNULL_BEGIN
 + (instancetype)shared;
 
 /// Binds the active CAMetalLayer used by ANGLE (EGLNativeWindowType) or MoltenVK (VkMetalSurfaceCreateInfoEXT).
-- (void)attachMetalLayer:(CAMetalLayer *)layer;
+- (void)attachMetalLayer:(CAMetalLayer *)layer NS_SWIFT_NAME(attach(_:));
 
 /// Preloads ANGLE (libEGL/libGLESv2) or MoltenVK (libMoltenVK.dylib) from App Frameworks and configures env vars.
 - (BOOL)prepareRenderer:(FCLRendererBackend)backend error:(NSError **)error;

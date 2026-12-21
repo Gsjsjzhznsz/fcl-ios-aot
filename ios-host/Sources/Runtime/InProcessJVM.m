@@ -1,6 +1,7 @@
 #import "InProcessJVM.h"
 #import "StikDebugJIT.h"
 #include <dlfcn.h>
+#include <stdbool.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>

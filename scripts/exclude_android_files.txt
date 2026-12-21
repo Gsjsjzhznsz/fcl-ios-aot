@@ -1,3 +1,28 @@
-# Relative paths (under com/tungsten/fclcore/) to exclude from pure-Java AOT compilation
-# Add any Android-SDK-coupled files discovered during upstream sync here,
-# and provide matching minimal iOS shims under fclcore-aot/src/main/java/
+# Auto-scanned Android/host-coupled files in FCL com.tungsten.fclcore (HEAD d2e6fea)
+# Exclude during Phase-1 bring-up; replace with iOS shims incrementally.
+auth/offline/Texture.java
+download/DefaultCacheRepository.java
+download/DefaultDependencyManager.java
+download/InstallerProcessRunner.kt
+download/ProcessService.kt
+download/forge/ForgeNewInstallTask.java
+download/game/VersionJsonDownloadTask.java
+download/neoforge/NeoForgeOldInstallTask.java
+download/optifine/OptiFineInstallTask.java
+game/JavaVersion.kt
+game/LaunchOptions.java
+game/World.java
+launch/CacioJavaArgs.java
+launch/DefaultLauncher.java
+mod/ModCacheDao.kt
+mod/ModCacheDatabase.kt
+mod/ModCacheEntity.kt
+mod/ModManager.java
+mod/RemoteMod.java
+mod/RemoteModCache.kt
+mod/curse/CurseForgeRemoteModRepository.java
+task/Schedulers.java
+util/io/NetworkUtils.java
+util/platform/MemoryUtils.java
+util/png/fakefx/PNGFakeFXUtils.java
+util/skin/NormalizedSkin.java

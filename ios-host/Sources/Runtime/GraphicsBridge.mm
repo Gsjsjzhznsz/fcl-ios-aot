@@ -1,4 +1,5 @@
 #import "GraphicsBridge.h"
+#import <Metal/Metal.h>
 #include <dlfcn.h>
 #include <stdlib.h>
 
