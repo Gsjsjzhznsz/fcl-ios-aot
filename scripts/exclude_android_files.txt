@@ -1,12 +1,10 @@
-# Auto-scanned Android/host-coupled files in FCL com.tungsten.fclcore (HEAD d2e6fea)
-# Exclude during Phase-1 bring-up; replace with iOS shims incrementally.
+# Only exclude Android-Service / Room / Bitmap / Android-process-launcher files.
+# All other 530+ com.tungsten.fclcore files compile directly from upstream via thin iOS shims!
 auth/offline/Texture.java
 download/DefaultCacheRepository.java
-download/DefaultDependencyManager.java
 download/InstallerProcessRunner.kt
 download/ProcessService.kt
 download/forge/ForgeNewInstallTask.java
-download/game/VersionJsonDownloadTask.java
 download/neoforge/NeoForgeOldInstallTask.java
 download/optifine/OptiFineInstallTask.java
 game/JavaVersion.kt
@@ -17,12 +15,6 @@ launch/DefaultLauncher.java
 mod/ModCacheDao.kt
 mod/ModCacheDatabase.kt
 mod/ModCacheEntity.kt
-mod/ModManager.java
-mod/RemoteMod.java
 mod/RemoteModCache.kt
-mod/curse/CurseForgeRemoteModRepository.java
-task/Schedulers.java
-util/io/NetworkUtils.java
-util/platform/MemoryUtils.java
 util/png/fakefx/PNGFakeFXUtils.java
 util/skin/NormalizedSkin.java
