@@ -82,21 +82,52 @@ struct InflatedLayout {
     }
 }
 
-// MARK: - Native Android XML Layout Inflater
+// MARK: - Pass 1: Pure Non-Reentrant XML AST Parser
 
-final class AndroidXMLInflater: NSObject, XMLParserDelegate {
-    private struct Node {
+private final class XMLASTNode {
+    let tag: String
+    let attrs: [String: String]
+    var children: [XMLASTNode] = []
+
+    init(tag: String, attrs: [String: String]) {
+        self.tag = tag
+        self.attrs = attrs
+    }
+}
+
+private final class LayoutASTParserDelegate: NSObject, XMLParserDelegate {
+    private var stack: [XMLASTNode] = []
+    var root: XMLASTNode?
+
+    func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?, attributes attributeDict: [String: String] = [:]) {
+        let node = XMLASTNode(tag: elementName, attrs: attributeDict)
+        if let parent = stack.last {
+            parent.children.append(node)
+        }
+        stack.append(node)
+    }
+
+    func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
+        guard let finished = stack.popLast() else { return }
+        if stack.isEmpty {
+            root = finished
+        }
+    }
+}
+
+// MARK: - Pass 2: Native Android XML Layout Inflater
+
+final class AndroidXMLInflater {
+    private struct ViewNode {
         let tag: String
         let attrs: [String: String]
         let view: UIView
-        var children: [Node] = []
+        var children: [ViewNode] = []
     }
 
     private let loader = AndroidResourceLoader.shared
     private let isDark: Bool
     private var idMap: [String: UIView] = [:]
-    private var stack: [Node] = []
-    private var rootNode: Node?
 
     init(isDark: Bool = true) {
         self.isDark = isDark
@@ -106,22 +137,26 @@ final class AndroidXMLInflater: NSObject, XMLParserDelegate {
         guard let data = AndroidResourceLoader.shared.layoutXMLData(named: layoutName) else {
             return nil
         }
-        let inflater = AndroidXMLInflater(isDark: isDark)
+
+        // Pass 1: Parse layout XML into pure AST without triggering any nested XMLParser calls
+        let delegate = LayoutASTParserDelegate()
         let parser = XMLParser(data: data)
-        parser.delegate = inflater
+        parser.delegate = delegate
         parser.parse()
-        guard let root = inflater.rootNode else { return nil }
-        inflater.applyConstraintsRecursively(node: root, parent: nil)
-        return InflatedLayout(rootView: root.view, idMap: inflater.idMap)
+        guard let astRoot = delegate.root else { return nil }
+
+        // Pass 2: Build UIView hierarchy and load shape/vector drawables safely after layout parser exits
+        let inflater = AndroidXMLInflater(isDark: isDark)
+        let rootViewNode = inflater.buildViewTree(from: astRoot)
+        inflater.applyConstraintsRecursively(node: rootViewNode, parent: nil)
+        return InflatedLayout(rootView: rootViewNode.view, idMap: inflater.idMap)
     }
 
-    // MARK: - XMLParserDelegate
-
-    func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?, attributes attributeDict: [String: String] = [:]) {
-        let view = createView(tag: elementName, attrs: attributeDict)
+    private func buildViewTree(from ast: XMLASTNode) -> ViewNode {
+        let view = createView(tag: ast.tag, attrs: ast.attrs)
         view.translatesAutoresizingMaskIntoConstraints = false
 
-        if let rawId = attributeDict["android:id"] {
+        if let rawId = ast.attrs["android:id"] {
             let cleanId = Self.stripIdPrefix(rawId)
             idMap[cleanId] = view
             if let menuBtn = view as? FCLMenuButtonView {
@@ -129,19 +164,14 @@ final class AndroidXMLInflater: NSObject, XMLParserDelegate {
             }
         }
 
-        let node = Node(tag: elementName, attrs: attributeDict, view: view)
-        stack.append(node)
-    }
-
-    func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
-        guard let completed = stack.popLast() else { return }
-        if var parent = stack.popLast() {
-            parent.view.addSubview(completed.view)
-            parent.children.append(completed)
-            stack.append(parent)
-        } else {
-            rootNode = completed
+        var childNodes: [ViewNode] = []
+        for childAST in ast.children {
+            let childNode = buildViewTree(from: childAST)
+            view.addSubview(childNode.view)
+            childNodes.append(childNode)
         }
+
+        return ViewNode(tag: ast.tag, attrs: ast.attrs, view: view, children: childNodes)
     }
 
     // MARK: - View Factory
@@ -267,7 +297,7 @@ final class AndroidXMLInflater: NSObject, XMLParserDelegate {
 
     // MARK: - ConstraintLayout -> AutoLayout NSLayoutConstraint
 
-    private func applyConstraintsRecursively(node: Node, parent: Node?) {
+    private func applyConstraintsRecursively(node: ViewNode, parent: ViewNode?) {
         let view = node.view
         let attrs = node.attrs
 
@@ -349,7 +379,7 @@ final class AndroidXMLInflater: NSObject, XMLParserDelegate {
                 }
             }
 
-            // If a wrap_content child has both start & end to parent without width=0dp, centerX works nicely
+            // Center wrap_content children constrained to both start and end of parent
             if wRaw == "wrap_content",
                attrs["app:layout_constraintStart_toStartOf"] == "parent",
                attrs["app:layout_constraintEnd_toEndOf"] == "parent" {
@@ -357,7 +387,7 @@ final class AndroidXMLInflater: NSObject, XMLParserDelegate {
             }
         }
 
-        // Special handling for left_menu width so wrap_content + padding wraps its 44pt buttons cleanly
+        // Ensure left_menu wraps its 44pt FCLMenuView icons cleanly
         if let rawId = attrs["android:id"], Self.stripIdPrefix(rawId) == "left_menu" {
             view.widthAnchor.constraint(equalToConstant: 56).isActive = true
         }
