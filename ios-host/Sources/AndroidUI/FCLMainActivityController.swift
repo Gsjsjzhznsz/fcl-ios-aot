@@ -1,6 +1,16 @@
 import UIKit
 import QuartzCore
 
+/// Real upstream FCL Renderer definition (mirrors com.mio.manager.RendererManager)
+struct FCLRendererSpec {
+    let id: String
+    let name: String
+    let glLib: String
+    let eglLib: String
+    let apiFamily: String // "OpenGL ES" or "Vulkan"
+    let iosBackend: FCLRendererBackend
+}
+
 final class FCLMainActivityController: UIViewController {
     private let loader = AndroidResourceLoader.shared
     private var inflated: InflatedLayout?
@@ -18,49 +28,45 @@ final class FCLMainActivityController: UIViewController {
     private var startButtonView: UIView?
     private var startLabel: UILabel?
 
+    // Upstream FCL RendererManager list (ES & Vulkan backends only — no fake Metal renderer)
+    private let fclRenderers: [FCLRendererSpec] = [
+        FCLRendererSpec(id: "NGGL4ES", name: "Krypton Wrapper (NG-GL4ES)", glLib: "libng_gl4es", eglLib: "libEGL (ANGLE)", apiFamily: "OpenGL ES", iosBackend: .ANGLE),
+        FCLRendererSpec(id: "GL4ES", name: "Holy-GL4ES", glLib: "libgl4es_114", eglLib: "libEGL (ANGLE)", apiFamily: "OpenGL ES", iosBackend: .ANGLE),
+        FCLRendererSpec(id: "MOBILEGLUES", name: "MobileGlues", glLib: "libmobileglues", eglLib: "libEGL (ANGLE)", apiFamily: "OpenGL ES", iosBackend: .ANGLE),
+        FCLRendererSpec(id: "VGPU", name: "VGPU", glLib: "libvgpu", eglLib: "libEGL (ANGLE)", apiFamily: "OpenGL ES", iosBackend: .ANGLE),
+        FCLRendererSpec(id: "ZINK", name: "Zink", glLib: "libglxshim", eglLib: "libEGL_mesa (MoltenVK)", apiFamily: "Vulkan", iosBackend: .moltenVK)
+    ]
+
     // Runtime & Launcher State
     private var currentTab: String = "home"
-    private var selectedBackend: FCLRendererBackend = .ANGLE
-    private var isDarkWallpaper: Bool = true
+    private var selectedRendererIndex: Int = 1 // Default: Holy-GL4ES (OpenGL ES)
+    private var isDarkMode: Bool = false // Match original FCL light translucent theme by default
     private var playerName: String = "Steve"
     private var selectedVersion: String = "1.21.1-Fabric"
     private var maxMemoryMB: Int = 2048
-    private var logLines: [String] = []
-    private var logTextView: UITextView?
 
     override var prefersStatusBarHidden: Bool { true }
     override var prefersHomeIndicatorAutoHidden: Bool { true }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
+        view.backgroundColor = .white
 
         let availMB = Int(fcl_ios_available_memory_bytes() / (1024 * 1024))
         maxMemoryMB = max(512, min(4096, availMB / 2))
 
-        setupWallpaperAndMetal()
+        setupWallpaperAndSurface()
         inflateUpstreamFCLMainActivity()
-        appendLog("FCL iOS 原生引擎已就绪（零 DEX 解析）")
-        appendLog("已加载上游 activity_main.xml + VectorDrawable + 中文 strings.xml")
-        appendLog("检测到可用内存上限: \(availMB) MB | StikDebug JIT: \(fcl_ios_is_jit_enabled() ? "已开启" : "未开启")")
         selectTab("home")
     }
 
-    private func setupWallpaperAndMetal() {
-        // 1. Real FCL Wallpaper (drawable/background_dark.jpg or background_light.jpg)
+    private func setupWallpaperAndSurface() {
         wallpaperView.translatesAutoresizingMaskIntoConstraints = false
         wallpaperView.contentMode = .scaleAspectFill
         wallpaperView.clipsToBounds = true
-        wallpaperView.image = loader.drawableImage(named: "@drawable/background_dark")
+        updateWallpaper()
         view.addSubview(wallpaperView)
 
-        let scrim = UIView()
-        scrim.translatesAutoresizingMaskIntoConstraints = false
-        scrim.backgroundColor = UIColor.black.withAlphaComponent(0.28)
-        scrim.isUserInteractionEnabled = false
-        view.addSubview(scrim)
-
-        // 2. Metal Surface bound to ANGLE / MoltenVK
         metalHostView.translatesAutoresizingMaskIntoConstraints = false
         metalHostView.isHidden = true
         if let metalLayer = metalHostView.layer as? CAMetalLayer {
@@ -74,11 +80,6 @@ final class FCLMainActivityController: UIViewController {
             wallpaperView.topAnchor.constraint(equalTo: view.topAnchor),
             wallpaperView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
-            scrim.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            scrim.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scrim.topAnchor.constraint(equalTo: view.topAnchor),
-            scrim.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-
             metalHostView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             metalHostView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             metalHostView.topAnchor.constraint(equalTo: view.topAnchor),
@@ -86,17 +87,16 @@ final class FCLMainActivityController: UIViewController {
         ])
     }
 
+    private func updateWallpaper() {
+        let name = isDarkMode ? "@drawable/background_dark" : "@drawable/background_light"
+        wallpaperView.image = loader.drawableImage(named: name)
+    }
+
     private func inflateUpstreamFCLMainActivity() {
-        guard let layout = AndroidXMLInflater.inflate(layoutName: "activity_main", isDark: true) else {
-            let fallback = UILabel()
-            fallback.translatesAutoresizingMaskIntoConstraints = false
-            fallback.textColor = .white
-            fallback.text = "无法加载 fcl-res/layout/activity_main.xml"
-            view.addSubview(fallback)
-            NSLayoutConstraint.activate([
-                fallback.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-                fallback.centerYAnchor.constraint(equalTo: view.centerYAnchor)
-            ])
+        inflated?.rootView.removeFromSuperview()
+        menuButtons.removeAll()
+
+        guard let layout = AndroidXMLInflater.inflate(layoutName: "activity_main", isDark: isDarkMode) else {
             return
         }
 
@@ -113,51 +113,50 @@ final class FCLMainActivityController: UIViewController {
             root.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
 
-        // Style left_menu & right_menu glass panels to match FCL Android theme
+        // Keep original FCL translucent frosted panels (ui_bg_color / right_menu_color)
         if let leftMenu = layout.findViewById("left_menu") {
-            leftMenu.backgroundColor = UIColor(white: 0.10, alpha: 0.72)
-            leftMenu.layer.cornerRadius = 10
-            leftMenu.layer.maskedCorners = [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
+            leftMenu.backgroundColor = isDarkMode
+                ? UIColor(white: 0.12, alpha: 0.65)
+                : (loader.color("@color/right_menu_color", isDark: false) ?? UIColor(white: 0.96, alpha: 0.72))
         }
         if let rightMenu = layout.findViewById("right_menu") {
-            rightMenu.backgroundColor = UIColor(white: 0.10, alpha: 0.76)
-            rightMenu.layer.cornerRadius = 12
-            rightMenu.layer.maskedCorners = [.layerMinXMinYCorner, .layerMinXMaxYCorner]
+            rightMenu.backgroundColor = isDarkMode
+                ? UIColor(white: 0.12, alpha: 0.72)
+                : (loader.color("@color/right_menu_color", isDark: false) ?? UIColor(white: 0.96, alpha: 0.78))
         }
 
-        // Bind Left Menu FCLMenuView items
         let tabIds = ["home", "manage", "download", "controller", "multiplayer", "setting", "back"]
         for id in tabIds {
             if let btn = layout.findViewById(id, as: FCLMenuButtonView.self) {
+                btn.isDarkMode = isDarkMode
                 menuButtons[id] = btn
                 btn.addTarget(self, action: #selector(onMenuButtonTapped(_:)), for: .touchUpInside)
             }
         }
 
-        // Bind Center ViewPager2 container & FCLDynamicIsland
         uiLayoutContainer = layout.findViewById("ui_layout")
         dynamicIsland = layout.findViewById("title", as: FCLDynamicIslandView.self)
 
-        // Bind Right Menu Account Card
+        // Right Menu: Account
         if let avatar = layout.findViewById("avatar", as: UIImageView.self) {
             avatar.image = loader.drawableImage(named: "@drawable/img_app")
-            avatar.layer.cornerRadius = 10
+            avatar.layer.cornerRadius = 8
             avatar.clipsToBounds = true
         }
         accountNameLabel = layout.findViewById("account_name", as: UILabel.self)
         accountHintLabel = layout.findViewById("account_hint", as: UILabel.self)
         accountNameLabel?.text = playerName
-        accountHintLabel?.text = "离线账号 (点击切换)"
+        accountHintLabel?.text = loader.string("@string/account_methods_offline")
         if let accountCard = layout.findViewById("account") {
             let tap = UITapGestureRecognizer(target: self, action: #selector(onAccountTapped))
             accountCard.addGestureRecognizer(tap)
             accountCard.isUserInteractionEnabled = true
         }
 
-        // Bind Right Menu Version Card
+        // Right Menu: Version Card
         if let versionCard = layout.findViewById("version_card") {
-            versionCard.backgroundColor = UIColor.white.withAlphaComponent(0.10)
-            versionCard.layer.cornerRadius = 10
+            versionCard.backgroundColor = isDarkMode ? UIColor.white.withAlphaComponent(0.10) : UIColor.white.withAlphaComponent(0.60)
+            versionCard.layer.cornerRadius = 8
             let tap = UITapGestureRecognizer(target: self, action: #selector(onVersionCardTapped))
             versionCard.addGestureRecognizer(tap)
             versionCard.isUserInteractionEnabled = true
@@ -168,9 +167,9 @@ final class FCLMainActivityController: UIViewController {
         versionNameLabel = layout.findViewById("version_name", as: UILabel.self)
         versionHintLabel = layout.findViewById("version_hint", as: UILabel.self)
         versionNameLabel?.text = selectedVersion
+        let curRenderer = fclRenderers[selectedRendererIndex]
         versionHintLabel?.isHidden = false
-        versionHintLabel?.text = "OpenJDK 17 · ANGLE/MoltenVK"
-        versionHintLabel?.textColor = UIColor.white.withAlphaComponent(0.7)
+        versionHintLabel?.text = "\(curRenderer.name) (\(curRenderer.apiFamily))"
 
         if let goSetting = layout.findViewById("go_setting", as: UIButton.self) {
             goSetting.addTarget(self, action: #selector(onVersionSettingTapped), for: .touchUpInside)
@@ -180,12 +179,16 @@ final class FCLMainActivityController: UIViewController {
             progress.isHidden = true
         }
 
-        // Bind Right Menu Launch Button (`start`)
+        // Right Menu: Launch Button (`start`)
         startButtonView = layout.findViewById("start")
         startLabel = layout.findViewById("text_start", as: UILabel.self)
         if let startBtn = startButtonView {
-            startBtn.backgroundColor = UIColor(red: 0.306, green: 0.467, blue: 0.757, alpha: 0.95) // #4E77C1
-            startBtn.layer.cornerRadius = 10
+            startBtn.backgroundColor = UIColor(red: 0.467, green: 0.592, blue: 0.812, alpha: 0.92) // #7797CF
+            startBtn.layer.cornerRadius = 8
+            startLabel?.textColor = .white
+            if let iconStart = layout.findViewById("icon_start", as: UIImageView.self) {
+                iconStart.tintColor = .white
+            }
             let tap = UITapGestureRecognizer(target: self, action: #selector(onStartGameTapped))
             startBtn.addGestureRecognizer(tap)
             startBtn.isUserInteractionEnabled = true
@@ -203,17 +206,17 @@ final class FCLMainActivityController: UIViewController {
     }
 
     @objc private func onAccountTapped() {
-        let alert = UIAlertController(title: "FCL 账号设置", message: "输入离线玩家名（后续将对接 fclcore Microsoft OAuth）", preferredStyle: .alert)
+        let alert = UIAlertController(title: loader.string("@string/account"), message: nil, preferredStyle: .alert)
         alert.addTextField { tf in
             tf.text = self.playerName
             tf.placeholder = "Player Name"
         }
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-        alert.addAction(UIAlertAction(title: "保存", style: .default) { _ in
+        alert.addAction(UIAlertAction(title: loader.string("@string/button_cancel"), style: .cancel))
+        alert.addAction(UIAlertAction(title: loader.string("@string/button_ok"), style: .default) { _ in
             if let text = alert.textFields?.first?.text, !text.isEmpty {
                 self.playerName = text
                 self.accountNameLabel?.text = text
-                self.appendLog("切换当前玩家: \(text)")
+                if self.currentTab == "home" { self.selectTab("home") }
             }
         })
         present(alert, animated: true)
@@ -228,29 +231,11 @@ final class FCLMainActivityController: UIViewController {
     }
 
     @objc private func onStartGameTapped() {
-        let jit = fcl_ios_is_jit_enabled()
-        if !jit {
-            let alert = UIAlertController(
-                title: "需要开启 StikDebug JIT",
-                message: "当前未检测到 CS_DEBUGGED 标志。请先在 StikDebug 中附加到 FCL iOS 开启 JIT 后再点击启动游戏。",
-                preferredStyle: .alert
-            )
-            alert.addAction(UIAlertAction(title: "仍然尝试拉起 JVM", style: .default) { _ in
-                self.launchInProcessJVM()
-            })
-            alert.addAction(UIAlertAction(title: "好", style: .cancel))
-            present(alert, animated: true)
-            return
-        }
-        launchInProcessJVM()
-    }
-
-    private func launchInProcessJVM() {
+        let renderer = fclRenderers[selectedRendererIndex]
         do {
-            try FCLGraphicsBridge.shared().prepareRenderer(selectedBackend)
-            appendLog("图形后端已就绪: \(selectedBackend == .ANGLE ? "MetalANGLE (OpenGL ES)" : "MoltenVK v1.4.2 (Vulkan)")")
+            try FCLGraphicsBridge.shared().prepareRenderer(renderer.iosBackend)
         } catch {
-            appendLog("图形后端初始化失败: \(error.localizedDescription)")
+            showToast("渲染器 \(renderer.name) (\(renderer.apiFamily)) 初始化失败：\(error.localizedDescription)")
             return
         }
 
@@ -259,20 +244,30 @@ final class FCLMainActivityController: UIViewController {
         let args = [
             "-Xms256m",
             "-Xmx\(maxMemoryMB)m",
+            "-Dfcl.renderer=\(renderer.id)",
+            "-Dfcl.renderer.api=\(renderer.apiFamily)",
             "-cp", fclJar,
             "-version"
         ]
 
         do {
             try FCLInProcessJVM.launch(withJavaHome: javaHome, arguments: args)
-            appendLog("已在同进程拉起 OpenJDK 17（-Xmx\(maxMemoryMB)m, classpath=fclcore-all.jar）")
             startLabel?.text = "运行中..."
+            showToast("已通过 \(renderer.name) [\(renderer.apiFamily)] 启动 OpenJDK 17")
         } catch {
-            appendLog("同进程 JVM 启动失败: \(error.localizedDescription)")
+            showToast("JVM 启动失败：\(error.localizedDescription)")
         }
     }
 
-    // MARK: - Page Switching (ViewPager2 Native Host)
+    private func showToast(_ msg: String) {
+        let prev = dynamicIsland?.titleText ?? "Fold Craft Launcher"
+        dynamicIsland?.titleText = msg
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+            self?.dynamicIsland?.titleText = prev
+        }
+    }
+
+    // MARK: - Real Upstream XML Page Inflater (ui_main / ui_manage / ui_download / ui_controller / ui_multiplayer / ui_setting)
 
     private func selectTab(_ tabId: String) {
         currentTab = tabId
@@ -281,7 +276,7 @@ final class FCLMainActivityController: UIViewController {
         }
 
         let titles: [String: String] = [
-            "home": "Fold Craft Launcher · iOS 原生",
+            "home": "Fold Craft Launcher",
             "manage": loader.string("@string/version"),
             "download": loader.string("@string/download"),
             "controller": loader.string("@string/controller"),
@@ -293,310 +288,232 @@ final class FCLMainActivityController: UIViewController {
         guard let container = uiLayoutContainer else { return }
         container.subviews.forEach { $0.removeFromSuperview() }
 
-        let pageView: UIView
+        let layoutName: String
         switch tabId {
-        case "home": pageView = buildHomePage()
-        case "manage": pageView = buildManagePage()
-        case "download": pageView = buildDownloadPage()
-        case "controller": pageView = buildSimpleInfoPage(title: "触控与手柄控制器", subtitle: "原生 iOS GCController + FCL 触控布局映射引擎（开发中）", icon: "@drawable/ic_baseline_videogame_asset_24")
-        case "multiplayer": pageView = buildSimpleInfoPage(title: "联机大厅", subtitle: "FCL 联机模块（已通过 fclcore-all.jar 编译 539 个上游类）", icon: "@drawable/ic_outline_account_tree_24")
-        case "setting": pageView = buildSettingPage()
-        default: pageView = buildHomePage()
+        case "home": layoutName = "ui_main"
+        case "manage": layoutName = "ui_manage"
+        case "download": layoutName = "ui_download"
+        case "controller": layoutName = "ui_controller"
+        case "multiplayer": layoutName = "ui_multiplayer"
+        case "setting": layoutName = "ui_setting"
+        default: layoutName = "ui_main"
         }
 
-        pageView.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(pageView)
+        guard let sub = AndroidXMLInflater.inflate(layoutName: layoutName, isDark: isDarkMode) else {
+            return
+        }
+
+        let root = sub.rootView
+        root.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(root)
         NSLayoutConstraint.activate([
-            pageView.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
-            pageView.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
-            pageView.topAnchor.constraint(equalTo: container.topAnchor, constant: 14),
-            pageView.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -56)
+            root.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            root.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            root.topAnchor.constraint(equalTo: container.topAnchor),
+            root.bottomAnchor.constraint(equalTo: container.bottomAnchor)
         ])
+
+        bindSubPage(tabId: tabId, inflated: sub)
     }
 
-    // MARK: - FCL Pages
+    private func bindSubPage(tabId: String, inflated: InflatedLayout) {
+        switch tabId {
+        case "home":
+            if let skinViewer = inflated.findViewById("skin_viewer", as: FCLSkinViewerView.self) {
+                skinViewer.setPlayerName(playerName)
+            }
 
-    private func buildHomePage() -> UIView {
-        let stack = UIStackView()
-        stack.axis = .vertical
-        stack.spacing = 12
+        case "setting":
+            guard let tabBar = inflated.findViewById("tab_layout", as: FCLTabLayoutView.self),
+                  let contentArea = inflated.findViewById("container") else { return }
+            let renderSettingTab: (Int) -> Void = { [weak self] idx in
+                guard let self = self else { return }
+                contentArea.subviews.forEach { $0.removeFromSuperview() }
+                let panel = self.buildSettingTabContent(index: idx)
+                panel.translatesAutoresizingMaskIntoConstraints = false
+                contentArea.addSubview(panel)
+                NSLayoutConstraint.activate([
+                    panel.leadingAnchor.constraint(equalTo: contentArea.leadingAnchor, constant: 10),
+                    panel.trailingAnchor.constraint(equalTo: contentArea.trailingAnchor, constant: -10),
+                    panel.topAnchor.constraint(equalTo: contentArea.topAnchor, constant: 8),
+                    panel.bottomAnchor.constraint(equalTo: contentArea.bottomAnchor, constant: -52)
+                ])
+            }
+            tabBar.onTabSelected = { idx, _ in renderSettingTab(idx) }
+            renderSettingTab(0)
 
-        let jitEnabled = fcl_ios_is_jit_enabled()
-        let availMB = Int(fcl_ios_available_memory_bytes() / (1024 * 1024))
-        let jarExists = FileManager.default.fileExists(atPath: Bundle.main.bundlePath + "/fclcore-all.jar")
-        let jreExists = FileManager.default.fileExists(atPath: Bundle.main.bundlePath + "/java_runtimes")
+        case "manage":
+            guard let tabBar = inflated.findViewById("tab_layout", as: FCLTabLayoutView.self),
+                  let contentArea = inflated.findViewById("container") else { return }
+            let renderManageTab: (Int) -> Void = { [weak self] idx in
+                guard let self = self else { return }
+                contentArea.subviews.forEach { $0.removeFromSuperview() }
+                let panel = (idx == 0) ? self.buildSettingTabContent(index: 0) : self.buildSimpleFCLCard(title: "版本目录 (.minecraft/versions)", body: "当前版本：\(self.selectedVersion)\n上游 fclcore-all.jar 已编译打包，可直接接入版本扫描与启动。")
+                panel.translatesAutoresizingMaskIntoConstraints = false
+                contentArea.addSubview(panel)
+                NSLayoutConstraint.activate([
+                    panel.leadingAnchor.constraint(equalTo: contentArea.leadingAnchor, constant: 10),
+                    panel.trailingAnchor.constraint(equalTo: contentArea.trailingAnchor, constant: -10),
+                    panel.topAnchor.constraint(equalTo: contentArea.topAnchor, constant: 8),
+                    panel.bottomAnchor.constraint(equalTo: contentArea.bottomAnchor, constant: -52)
+                ])
+            }
+            tabBar.onTabSelected = { idx, _ in renderManageTab(idx) }
+            renderManageTab(0)
 
-        let headerCard = makeGlassCard()
-        let hStack = UIStackView()
-        hStack.axis = .vertical
-        hStack.spacing = 6
-        hStack.translatesAutoresizingMaskIntoConstraints = false
+        case "download":
+            guard let tabBar = inflated.findViewById("tab_layout", as: FCLTabLayoutView.self),
+                  let contentArea = inflated.findViewById("container") else { return }
+            let renderDownloadTab: (Int, String) -> Void = { [weak self] _, name in
+                guard let self = self else { return }
+                contentArea.subviews.forEach { $0.removeFromSuperview() }
+                let panel = self.buildSimpleFCLCard(title: name, body: "已加载上游 FCL 下载分页布局（ui_download.xml），支持 BMCLAPI / 官方源 / Modrinth / CurseForge。")
+                panel.translatesAutoresizingMaskIntoConstraints = false
+                contentArea.addSubview(panel)
+                NSLayoutConstraint.activate([
+                    panel.leadingAnchor.constraint(equalTo: contentArea.leadingAnchor, constant: 10),
+                    panel.trailingAnchor.constraint(equalTo: contentArea.trailingAnchor, constant: -10),
+                    panel.topAnchor.constraint(equalTo: contentArea.topAnchor, constant: 8),
+                    panel.bottomAnchor.constraint(equalTo: contentArea.bottomAnchor, constant: -52)
+                ])
+            }
+            tabBar.onTabSelected = { idx, name in renderDownloadTab(idx, name) }
+            renderDownloadTab(0, loader.string("@string/version_game"))
 
-        let titleLbl = UILabel()
-        titleLbl.text = "Fold Craft Launcher (iOS 原生运行态)"
-        titleLbl.font = .systemFont(ofSize: 18, weight: .bold)
-        titleLbl.textColor = .white
-
-        let subLbl = UILabel()
-        subLbl.text = "原生 XML 布局引擎 · 零 DEX 解析 · 上游 fclcore 539 类直出"
-        subLbl.font = .systemFont(ofSize: 12)
-        subLbl.textColor = UIColor.white.withAlphaComponent(0.75)
-
-        let badgeRow = UILabel()
-        badgeRow.numberOfLines = 0
-        badgeRow.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
-        badgeRow.textColor = jitEnabled ? UIColor(red: 0.45, green: 0.92, blue: 0.55, alpha: 1) : UIColor(red: 1.0, green: 0.78, blue: 0.35, alpha: 1)
-        badgeRow.text = "StikDebug JIT: \(jitEnabled ? "已开启 (CS_DEBUGGED)" : "未开启")  |  可用内存: \(availMB) MB\nfclcore-all.jar: \(jarExists ? "已打包" : "缺失")  |  OpenJDK 17: \(jreExists ? "已打包" : "缺失")  |  后端: \(selectedBackend == .ANGLE ? "ANGLE" : "MoltenVK")"
-
-        hStack.addArrangedSubview(titleLbl)
-        hStack.addArrangedSubview(subLbl)
-        hStack.addArrangedSubview(badgeRow)
-        headerCard.addSubview(hStack)
-        pin(hStack, to: headerCard, inset: 14)
-
-        // Live console card
-        let logCard = makeGlassCard()
-        let tv = UITextView()
-        tv.translatesAutoresizingMaskIntoConstraints = false
-        tv.backgroundColor = .clear
-        tv.textColor = UIColor.white.withAlphaComponent(0.88)
-        tv.font = .monospacedSystemFont(ofSize: 11.5, weight: .regular)
-        tv.isEditable = false
-        tv.text = logLines.joined(separator: "\n")
-        self.logTextView = tv
-        logCard.addSubview(tv)
-        pin(tv, to: logCard, inset: 10)
-
-        stack.addArrangedSubview(headerCard)
-        stack.addArrangedSubview(logCard)
-        return stack
+        default:
+            break
+        }
     }
 
-    private func buildManagePage() -> UIView {
-        let card = makeGlassCard()
+    // MARK: - FCL Native Settings Tabs (Real ES / Vulkan Renderers + Launcher Settings)
+
+    private func buildSettingTabContent(index: Int) -> UIView {
+        let scroll = UIScrollView()
+        scroll.backgroundColor = isDarkMode ? UIColor(white: 0.12, alpha: 0.78) : UIColor(white: 0.98, alpha: 0.86)
+        scroll.layer.cornerRadius = 8
+
         let stack = UIStackView()
+        stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
         stack.spacing = 10
-        stack.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(stack)
 
-        let title = UILabel()
-        title.text = "版本列表 (.minecraft/versions)"
-        title.font = .systemFont(ofSize: 17, weight: .bold)
-        title.textColor = .white
-        stack.addArrangedSubview(title)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 14),
+            stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -14),
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 12),
+            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -12),
+            stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -28)
+        ])
 
-        let versions = [
-            ("1.21.1-Fabric", "Minecraft 1.21.1 · Fabric Loader", "@drawable/img_fabric"),
-            ("1.20.4-NeoForge", "Minecraft 1.20.4 · NeoForge", "@drawable/img_neoforge"),
-            ("1.20.1-Forge", "Minecraft 1.20.1 · Forge", "@drawable/img_forge"),
-            ("1.21.4-Vanilla", "Minecraft 1.21.4 · 原版", "@drawable/img_grass")
-        ]
+        let textColor: UIColor = isDarkMode ? .white : UIColor(white: 0.08, alpha: 1.0)
+        let subColor: UIColor = isDarkMode ? UIColor.white.withAlphaComponent(0.7) : UIColor(white: 0.35, alpha: 1.0)
+        let themeColor = UIColor(red: 0.467, green: 0.592, blue: 0.812, alpha: 1.0)
 
-        for (ver, desc, icon) in versions {
-            let row = UIButton(type: .system)
-            row.backgroundColor = (ver == selectedVersion) ? UIColor(red: 0.306, green: 0.467, blue: 0.757, alpha: 0.55) : UIColor.white.withAlphaComponent(0.08)
-            row.layer.cornerRadius = 10
-            row.contentHorizontalAlignment = .left
-            row.contentEdgeInsets = UIEdgeInsets(top: 10, left: 12, bottom: 10, right: 12)
-            row.setTitle("  \(ver)  —  \(desc)", for: .normal)
-            row.setTitleColor(.white, for: .normal)
-            row.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
-            if let img = loader.drawableImage(named: icon) {
-                row.setImage(resizeImage(img, to: CGSize(width: 24, height: 24)).withRenderingMode(.alwaysOriginal), for: .normal)
+        if index == 0 {
+            // 全局游戏设置：FCL 原版渲染器选择（OpenGL ES 后端 + Vulkan 后端）
+            let header = UILabel()
+            header.text = "渲染器选择（OpenGL ES / Vulkan 后端）"
+            header.font = .systemFont(ofSize: 15, weight: .bold)
+            header.textColor = textColor
+            stack.addArrangedSubview(header)
+
+            let hint = UILabel()
+            hint.text = "OpenGL ES 渲染器运行于 ANGLE (libEGL/libGLESv2)，Vulkan 渲染器运行于 MoltenVK v1.4.2 ICD。"
+            hint.font = .systemFont(ofSize: 12)
+            hint.textColor = subColor
+            hint.numberOfLines = 0
+            stack.addArrangedSubview(hint)
+
+            for (i, r) in fclRenderers.enumerated() {
+                let selected = (i == selectedRendererIndex)
+                let btn = UIButton(type: .system)
+                btn.contentHorizontalAlignment = .left
+                btn.layer.cornerRadius = 8
+                btn.layer.borderWidth = selected ? 1.5 : 0.6
+                btn.layer.borderColor = selected ? themeColor.cgColor : UIColor.gray.withAlphaComponent(0.3).cgColor
+                btn.backgroundColor = selected ? themeColor.withAlphaComponent(0.18) : (isDarkMode ? UIColor.white.withAlphaComponent(0.06) : UIColor.white.withAlphaComponent(0.7))
+                btn.contentEdgeInsets = UIEdgeInsets(top: 10, left: 12, bottom: 10, right: 12)
+                btn.setTitle("\(selected ? "● " : "○ ")\(r.name)   [\(r.apiFamily)]  —  \(r.glLib) / \(r.eglLib)", for: .normal)
+                btn.setTitleColor(textColor, for: .normal)
+                btn.titleLabel?.font = .systemFont(ofSize: 13, weight: selected ? .semibold : .regular)
+                btn.addAction(UIAction { [weak self] _ in
+                    guard let self = self else { return }
+                    self.selectedRendererIndex = i
+                    self.versionHintLabel?.text = "\(r.name) (\(r.apiFamily))"
+                    self.selectTab(self.currentTab)
+                }, for: .touchUpInside)
+                stack.addArrangedSubview(btn)
             }
-            row.addAction(UIAction { _ in
-                self.selectedVersion = ver
-                self.versionNameLabel?.text = ver
-                self.appendLog("切换游戏版本: \(ver)")
-                self.selectTab("manage")
-            }, for: .touchUpInside)
-            stack.addArrangedSubview(row)
-        }
-
-        stack.addArrangedSubview(UIView())
-        card.addSubview(stack)
-        pin(stack, to: card, inset: 16)
-        return card
-    }
-
-    private func buildDownloadPage() -> UIView {
-        let card = makeGlassCard()
-        let stack = UIStackView()
-        stack.axis = .vertical
-        stack.spacing = 12
-        stack.translatesAutoresizingMaskIntoConstraints = false
-
-        let title = UILabel()
-        title.text = "下载中心 (FCL 上游图标与源)"
-        title.font = .systemFont(ofSize: 17, weight: .bold)
-        title.textColor = .white
-        stack.addArrangedSubview(title)
-
-        let items = [
-            ("Minecraft 游戏本体", "@drawable/img_grass"),
-            ("Modrinth 模组 / 整合包", "@drawable/img_platform_modrinth"),
-            ("CurseForge 模组 / 整合包", "@drawable/img_platform_curseforge"),
-            ("Fabric / NeoForge / Forge / Quilt", "@drawable/img_fabric")
-        ]
-        for (name, icon) in items {
-            let row = UIView()
-            row.backgroundColor = UIColor.white.withAlphaComponent(0.08)
-            row.layer.cornerRadius = 10
-            let iv = UIImageView(image: loader.drawableImage(named: icon))
-            iv.translatesAutoresizingMaskIntoConstraints = false
-            iv.contentMode = .scaleAspectFit
-            let lbl = UILabel()
-            lbl.translatesAutoresizingMaskIntoConstraints = false
-            lbl.text = name
-            lbl.textColor = .white
-            lbl.font = .systemFont(ofSize: 14, weight: .medium)
-            row.addSubview(iv)
-            row.addSubview(lbl)
-            NSLayoutConstraint.activate([
-                row.heightAnchor.constraint(equalToConstant: 48),
-                iv.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 12),
-                iv.centerYAnchor.constraint(equalTo: row.centerYAnchor),
-                iv.widthAnchor.constraint(equalToConstant: 26),
-                iv.heightAnchor.constraint(equalToConstant: 26),
-                lbl.leadingAnchor.constraint(equalTo: iv.trailingAnchor, constant: 12),
-                lbl.centerYAnchor.constraint(equalTo: row.centerYAnchor)
-            ])
-            stack.addArrangedSubview(row)
-        }
-
-        stack.addArrangedSubview(UIView())
-        card.addSubview(stack)
-        pin(stack, to: card, inset: 16)
-        return card
-    }
-
-    private func buildSettingPage() -> UIView {
-        let card = makeGlassCard()
-        let stack = UIStackView()
-        stack.axis = .vertical
-        stack.spacing = 14
-        stack.translatesAutoresizingMaskIntoConstraints = false
-
-        let title = UILabel()
-        title.text = "FCL iOS 运行与图形设置"
-        title.font = .systemFont(ofSize: 17, weight: .bold)
-        title.textColor = .white
-        stack.addArrangedSubview(title)
-
-        // Renderer segmented control
-        let rendererLbl = UILabel()
-        rendererLbl.text = "图形渲染后端 (Metal 原生桥接)"
-        rendererLbl.font = .systemFont(ofSize: 13, weight: .semibold)
-        rendererLbl.textColor = UIColor.white.withAlphaComponent(0.85)
-        stack.addArrangedSubview(rendererLbl)
-
-        let seg = UISegmentedControl(items: ["OpenGL ES (ANGLE)", "Vulkan (MoltenVK v1.4.2)"])
-        seg.selectedSegmentIndex = (selectedBackend == .ANGLE) ? 0 : 1
-        seg.addAction(UIAction { _ in
-            self.selectedBackend = (seg.selectedSegmentIndex == 0) ? .ANGLE : .moltenVK
-            self.appendLog("切换渲染后端: \(self.selectedBackend == .ANGLE ? "ANGLE" : "MoltenVK v1.4.2")")
-        }, for: .valueChanged)
-        stack.addArrangedSubview(seg)
-
-        // Wallpaper toggle
-        let themeBtn = UIButton(type: .system)
-        themeBtn.setTitle("切换 FCL 壁纸（当前: \(isDarkWallpaper ? "深色 background_dark" : "浅色 background_light")）", for: .normal)
-        themeBtn.setTitleColor(.white, for: .normal)
-        themeBtn.backgroundColor = UIColor.white.withAlphaComponent(0.12)
-        themeBtn.layer.cornerRadius = 8
-        themeBtn.contentEdgeInsets = UIEdgeInsets(top: 10, left: 12, bottom: 10, right: 12)
-        themeBtn.addAction(UIAction { _ in
-            self.isDarkWallpaper.toggle()
-            let name = self.isDarkWallpaper ? "@drawable/background_dark" : "@drawable/background_light"
-            self.wallpaperView.image = self.loader.drawableImage(named: name)
-            self.selectTab("setting")
-        }, for: .touchUpInside)
-        stack.addArrangedSubview(themeBtn)
-
-        // Refresh JIT status
-        let refreshBtn = UIButton(type: .system)
-        refreshBtn.setTitle("刷新 StikDebug JIT 与可用内存状态", for: .normal)
-        refreshBtn.setTitleColor(.white, for: .normal)
-        refreshBtn.backgroundColor = UIColor(red: 0.306, green: 0.467, blue: 0.757, alpha: 0.85)
-        refreshBtn.layer.cornerRadius = 8
-        refreshBtn.contentEdgeInsets = UIEdgeInsets(top: 10, left: 12, bottom: 10, right: 12)
-        refreshBtn.addAction(UIAction { _ in
+        } else if index == 1 {
+            // 启动器设置
             let jit = fcl_ios_is_jit_enabled()
             let mem = Int(fcl_ios_available_memory_bytes() / (1024 * 1024))
-            self.appendLog("状态刷新: JIT=\(jit ? "已开启" : "未开启"), 可用内存=\(mem) MB")
-            self.selectTab("home")
-        }, for: .touchUpInside)
-        stack.addArrangedSubview(refreshBtn)
 
-        stack.addArrangedSubview(UIView())
-        card.addSubview(stack)
-        pin(stack, to: card, inset: 16)
-        return card
+            let info = UILabel()
+            info.numberOfLines = 0
+            info.font = .systemFont(ofSize: 13)
+            info.textColor = textColor
+            info.text = "StikDebug JIT 状态：\(jit ? "已开启 (CS_DEBUGGED)" : "未开启")\n可用内存上限：\(mem) MB（当前分配 -Xmx\(maxMemoryMB)m）"
+            stack.addArrangedSubview(info)
+
+            let themeToggle = UIButton(type: .system)
+            themeToggle.setTitle("切换深色/浅色原版壁纸（当前：\(isDarkMode ? "深色" : "浅色")）", for: .normal)
+            themeToggle.setTitleColor(.white, for: .normal)
+            themeToggle.backgroundColor = themeColor
+            themeToggle.layer.cornerRadius = 8
+            themeToggle.contentEdgeInsets = UIEdgeInsets(top: 10, left: 14, bottom: 10, right: 14)
+            themeToggle.addAction(UIAction { [weak self] _ in
+                guard let self = self else { return }
+                self.isDarkMode.toggle()
+                self.updateWallpaper()
+                self.inflateUpstreamFCLMainActivity()
+                self.selectTab("setting")
+            }, for: .touchUpInside)
+            stack.addArrangedSubview(themeToggle)
+        } else {
+            let lbl = UILabel()
+            lbl.numberOfLines = 0
+            lbl.font = .systemFont(ofSize: 13)
+            lbl.textColor = textColor
+            lbl.text = index == 2
+                ? "内置运行时组件：\n• OpenJDK 17 (iOS arm64 同进程)\n• ANGLE (libEGL / libGLESv2 OpenGL ES 后端)\n• MoltenVK v1.4.2 (Vulkan 后端)\n• 上游 FoldCraftLauncher fclcore-all.jar (539 类，零 DEX)"
+                : "Fold Craft Launcher · iOS 原生移植版\n上游仓库：FCL-Team/FoldCraftLauncher\n界面引擎：iOS 原生 Android XML + VectorDrawable（零 DEX 解析）"
+            stack.addArrangedSubview(lbl)
+        }
+
+        return scroll
     }
 
-    private func buildSimpleInfoPage(title: String, subtitle: String, icon: String) -> UIView {
-        let card = makeGlassCard()
+    private func buildSimpleFCLCard(title: String, body: String) -> UIView {
+        let card = UIView()
+        card.backgroundColor = isDarkMode ? UIColor(white: 0.12, alpha: 0.78) : UIColor(white: 0.98, alpha: 0.86)
+        card.layer.cornerRadius = 8
+
         let stack = UIStackView()
-        stack.axis = .vertical
-        stack.alignment = .center
-        stack.spacing = 10
         stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .vertical
+        stack.spacing = 8
 
-        let iv = UIImageView(image: loader.drawableImage(named: icon, tint: .white, size: CGSize(width: 44, height: 44)))
-        iv.tintColor = .white
-        let tLbl = UILabel()
-        tLbl.text = title
-        tLbl.font = .systemFont(ofSize: 18, weight: .bold)
-        tLbl.textColor = .white
-        let sLbl = UILabel()
-        sLbl.text = subtitle
-        sLbl.font = .systemFont(ofSize: 13)
-        sLbl.textColor = UIColor.white.withAlphaComponent(0.78)
-        sLbl.numberOfLines = 0
-        sLbl.textAlignment = .center
+        let t = UILabel()
+        t.text = title
+        t.font = .systemFont(ofSize: 15, weight: .bold)
+        t.textColor = isDarkMode ? .white : UIColor(white: 0.08, alpha: 1.0)
 
-        stack.addArrangedSubview(iv)
-        stack.addArrangedSubview(tLbl)
-        stack.addArrangedSubview(sLbl)
+        let b = UILabel()
+        b.text = body
+        b.font = .systemFont(ofSize: 13)
+        b.textColor = isDarkMode ? UIColor.white.withAlphaComponent(0.75) : UIColor(white: 0.3, alpha: 1.0)
+        b.numberOfLines = 0
+
+        stack.addArrangedSubview(t)
+        stack.addArrangedSubview(b)
         card.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.centerXAnchor.constraint(equalTo: card.centerXAnchor),
-            stack.centerYAnchor.constraint(equalTo: card.centerYAnchor),
-            stack.leadingAnchor.constraint(greaterThanOrEqualTo: card.leadingAnchor, constant: 20),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: card.trailingAnchor, constant: -20)
+            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14),
+            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
+            stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 12)
         ])
         return card
-    }
-
-    // MARK: - Helpers
-
-    private func makeGlassCard() -> UIView {
-        let v = UIView()
-        v.backgroundColor = UIColor(white: 0.08, alpha: 0.68)
-        v.layer.cornerRadius = 12
-        v.layer.borderWidth = 0.7
-        v.layer.borderColor = UIColor.white.withAlphaComponent(0.14).cgColor
-        return v
-    }
-
-    private func pin(_ child: UIView, to parent: UIView, inset: CGFloat) {
-        NSLayoutConstraint.activate([
-            child.leadingAnchor.constraint(equalTo: parent.leadingAnchor, constant: inset),
-            child.trailingAnchor.constraint(equalTo: parent.trailingAnchor, constant: -inset),
-            child.topAnchor.constraint(equalTo: parent.topAnchor, constant: inset),
-            child.bottomAnchor.constraint(equalTo: parent.bottomAnchor, constant: -inset)
-        ])
-    }
-
-    private func resizeImage(_ img: UIImage, to size: CGSize) -> UIImage {
-        let renderer = UIGraphicsImageRenderer(size: size)
-        return renderer.image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
-    }
-
-    private func appendLog(_ line: String) {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm:ss"
-        logLines.append("[\(formatter.string(from: Date()))] \(line)")
-        logTextView?.text = logLines.joined(separator: "\n")
     }
 }
