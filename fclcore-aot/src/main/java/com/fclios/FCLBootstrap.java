@@ -20,7 +20,7 @@ public final class FCLBootstrap {
                     "In-process OpenJDK 17 started (Zero DEX). Renderer=" + rendererId + " [" + apiFamily + "]");
             boolean gfxReady = UIKitNativeBridge.nPrepareGraphicsBackend(backendCode);
             UIKitNativeBridge.nLog("FCLBootstrap",
-                    "Graphics backend prepared=" + gfxReady + ", SHARED_COMMON_DIR=" + FCLPath.SHARED_COMMON_DIR);
+                    "Graphics backend prepared=" + gfxReady + ", FILES_DIR=" + FCLPath.FILES_DIR);
         } catch (UnsatisfiedLinkError e) {
             System.out.println("[FCLBootstrap] JNI UIKit bridge not bound yet: " + e.getMessage());
         }
