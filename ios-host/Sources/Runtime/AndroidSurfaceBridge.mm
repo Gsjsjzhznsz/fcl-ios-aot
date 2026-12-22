@@ -2,6 +2,7 @@
 #import "GraphicsBridge.h"
 #import <CoreGraphics/CoreGraphics.h>
 #import <CoreText/CoreText.h>
+#include <dlfcn.h>
 #include <jni.h>
 #include <math.h>
 #include <stdint.h>
@@ -21,6 +22,9 @@ static int gCanvasWidthPx = 0;
 static int gCanvasHeightPx = 0;
 static float gCanvasDensity = 2.0f;
 static NSMutableDictionary<NSString *, UIImage *> *gImageCache = nil;
+
+// Forward declaration for dladdr
+FCL_JNI_EXPORT void JNICALL Java_android_view_ViewRootImpl_nRegisterNativeCallbacks(JNIEnv *env, jclass clazz);
 
 // MARK: - Minimal VectorDrawable XML Parser (CoreGraphics CGPath, Thread-Safe)
 
@@ -232,7 +236,6 @@ static CGImageRef loadCachedCGImage(NSString *name, CGSize targetSize, uint32_t 
         }
     }
 
-    // Pure thread-safe CoreGraphics CGBitmapContext VectorDrawable render (no UIKit UIGraphicsImageRenderer on background thread)
     NSString *xmlPath = [resDir stringByAppendingPathComponent:[NSString stringWithFormat:@"%@.xml", name]];
     NSData *data = [NSData dataWithContentsOfFile:xmlPath];
     if (data) {
@@ -286,14 +289,14 @@ static void setCGColorFromARGB(CGContextRef ctx, jint argb, bool fill) {
 }
 
 static CTFontRef createThreadSafeCTFont(CGFloat size, bool bold) {
-    CTFontRef base = CTFontCreateUIFontForLanguage(bold ? kCTFontUIFontEmphasizedSystem : kCTFontUIFontSystem, size, NULL);
-    return base;
+    return CTFontCreateUIFontForLanguage(bold ? kCTFontUIFontEmphasizedSystem : kCTFontUIFontSystem, size, NULL);
 }
 
 // MARK: - FCLAndroidSurfaceView
 
 @interface FCLAndroidSurfaceView ()
 @property (nonatomic, strong) UILabel *bootStatusLabel;
+@property (nonatomic, strong) NSMutableArray<NSString *> *bootLogs;
 @end
 
 @implementation FCLAndroidSurfaceView
@@ -302,10 +305,19 @@ static CTFontRef createThreadSafeCTFont(CGFloat size, bool bold) {
     return gSurfaceView;
 }
 
++ (NSString *)nativeBinaryPath {
+    Dl_info info;
+    if (dladdr((const void *)&Java_android_view_ViewRootImpl_nRegisterNativeCallbacks, &info) && info.dli_fname) {
+        return [NSString stringWithUTF8String:info.dli_fname];
+    }
+    return [[NSBundle mainBundle] executablePath] ?: @"";
+}
+
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (self) {
         gSurfaceView = self;
+        _bootLogs = [NSMutableArray array];
         self.backgroundColor = [UIColor colorWithWhite:0.08 alpha:1.0];
         self.multipleTouchEnabled = YES;
         self.contentScaleFactor = [UIScreen mainScreen].scale;
@@ -313,10 +325,10 @@ static CTFontRef createThreadSafeCTFont(CGFloat size, bool bold) {
         _bootStatusLabel = [[UILabel alloc] initWithFrame:CGRectZero];
         _bootStatusLabel.translatesAutoresizingMaskIntoConstraints = NO;
         _bootStatusLabel.textColor = [UIColor whiteColor];
-        _bootStatusLabel.font = [UIFont monospacedSystemFontOfSize:13 weight:UIFontWeightMedium];
+        _bootStatusLabel.font = [UIFont monospacedSystemFontOfSize:12.5 weight:UIFontWeightMedium];
         _bootStatusLabel.numberOfLines = 0;
-        _bootStatusLabel.textAlignment = NSTextAlignmentCenter;
-        _bootStatusLabel.text = @"正在启动同进程 OpenJDK 17 原生 Android UI 运行时...";
+        _bootStatusLabel.textAlignment = NSTextAlignmentLeft;
+        _bootStatusLabel.text = @"正在初始化原生 Android UI 运行时...";
         [self addSubview:_bootStatusLabel];
         [NSLayoutConstraint activateConstraints:@[
             [_bootStatusLabel.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
@@ -330,8 +342,22 @@ static CTFontRef createThreadSafeCTFont(CGFloat size, bool bold) {
 
 - (void)setBootStatusText:(NSString *)text {
     dispatch_async(dispatch_get_main_queue(), ^{
+        [self.bootLogs removeAllObjects];
+        [self.bootLogs addObject:text];
         self.bootStatusLabel.hidden = NO;
         self.bootStatusLabel.text = text;
+    });
+}
+
+- (void)appendBootLogLine:(NSString *)line {
+    if (line.length == 0) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.bootStatusLabel.hidden) return;
+        [self.bootLogs addObject:line];
+        while (self.bootLogs.count > 14) {
+            [self.bootLogs removeObjectAtIndex:0];
+        }
+        self.bootStatusLabel.text = [self.bootLogs componentsJoinedByString:@"\n"];
     });
 }
 
@@ -388,7 +414,7 @@ static CTFontRef createThreadSafeCTFont(CGFloat size, bool bold) {
 
 @end
 
-// MARK: - JNI Exports (100% Thread-Safe CoreGraphics + CoreText)
+// MARK: - JNI Exports
 
 FCL_JNI_EXPORT void JNICALL
 Java_android_view_ViewRootImpl_nRegisterNativeCallbacks(JNIEnv *env, jclass clazz) {
@@ -577,7 +603,6 @@ Java_android_graphics_Canvas_nDrawDrawable(JNIEnv *env, jclass clazz, jstring jn
         dst = CGRectMake(l + (w - dw) * 0.5, t + (h - dh) * 0.5, dw, dh);
     }
 
-    // Pure thread-safe CGContextDrawImage (flip locally so image draws right-side up in top-left CTM)
     CGContextSaveGState(gCanvasCtx);
     CGContextClipToRect(gCanvasCtx, CGRectMake(l, t, w, h));
     CGContextTranslateCTM(gCanvasCtx, dst.origin.x, dst.origin.y + dst.size.height);

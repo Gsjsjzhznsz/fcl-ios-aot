@@ -1,10 +1,12 @@
 #import "InProcessJVM.h"
 #import "StikDebugJIT.h"
+#import "AndroidSurfaceBridge.h"
 #include <dlfcn.h>
 #include <stdbool.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 typedef int (*JLI_Launch_func)(
     int argc, char **argv,
@@ -26,8 +28,35 @@ typedef struct {
     char **argv;
 } JVMThreadArgs;
 
+static void startStdioCapturePipe(void) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        int pipefd[2];
+        if (pipe(pipefd) != 0) return;
+        dup2(pipefd[1], STDOUT_FILENO);
+        dup2(pipefd[1], STDERR_FILENO);
+        int readFd = pipefd[0];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            char buf[512];
+            ssize_t n;
+            while ((n = read(readFd, buf, sizeof(buf) - 1)) > 0) {
+                buf[n] = '\0';
+                NSString *chunk = [NSString stringWithUTF8String:buf];
+                if (!chunk) continue;
+                for (NSString *line in [chunk componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]) {
+                    NSString *trimmed = [line stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                    if (trimmed.length > 0) {
+                        [[FCLAndroidSurfaceView sharedSurface] appendBootLogLine:trimmed];
+                    }
+                }
+            }
+        });
+    });
+}
+
 static void *jvm_thread_entry(void *ctx) {
     JVMThreadArgs *args = (JVMThreadArgs *)ctx;
+    [[FCLAndroidSurfaceView sharedSurface] appendBootLogLine:@"[JVM] 调用 JLI_Launch..."];
     int rc = args->launchFn(
         args->argc, args->argv,
         0, NULL,
@@ -38,7 +67,7 @@ static void *jvm_thread_entry(void *ctx) {
         "java",
         false, false, false, 0
     );
-    NSLog(@"[InProcessJVM] JLI_Launch exited with code %d", rc);
+    [[FCLAndroidSurfaceView sharedSurface] appendBootLogLine:[NSString stringWithFormat:@"[JVM] JLI_Launch 已退出，返回码=%d", rc]];
     for (int i = 0; i < args->argc; i++) {
         free(args->argv[i]);
     }
@@ -57,7 +86,6 @@ static NSString *locateJliDylib(NSString *javaHome) {
     for (NSString *p in candidates) {
         if ([fm fileExistsAtPath:p]) return p;
     }
-    // Fallback: recursive scan inside java_runtimes
     NSString *runtimesDir = [javaHome stringByDeletingLastPathComponent];
     NSDirectoryEnumerator *en = [fm enumeratorAtPath:runtimesDir];
     NSString *rel = nil;
@@ -74,6 +102,7 @@ static NSString *locateJliDylib(NSString *javaHome) {
 + (BOOL)launchWithJavaHome:(NSString *)javaHome
                  arguments:(NSArray<NSString *> *)arguments
                      error:(NSError **)error {
+    startStdioCapturePipe();
     if (!fcl_ios_prepare_jit_substrate()) {
         if (error) {
             *error = [NSError errorWithDomain:@"FCLInProcessJVM"
@@ -83,9 +112,11 @@ static NSString *locateJliDylib(NSString *javaHome) {
         return NO;
     }
 
+    [[FCLAndroidSurfaceView sharedSurface] appendBootLogLine:@"[1/3] 正在定位 libjli.dylib..."];
     NSString *jliPath = locateJliDylib(javaHome);
     if (!jliPath) {
         NSString *msg = [NSString stringWithFormat:@"未在 %@ 中找到 libjli.dylib", javaHome];
+        [[FCLAndroidSurfaceView sharedSurface] appendBootLogLine:msg];
         if (error) {
             *error = [NSError errorWithDomain:@"FCLInProcessJVM"
                                          code:2002
@@ -94,16 +125,17 @@ static NSString *locateJliDylib(NSString *javaHome) {
         return NO;
     }
 
-    // Derive real JAVA_HOME from located libjli.dylib
     NSString *resolvedHome = javaHome;
     NSRange libRange = [jliPath rangeOfString:@"/lib/"];
     if (libRange.location != NSNotFound) {
         resolvedHome = [jliPath substringToIndex:libRange.location];
     }
 
+    [[FCLAndroidSurfaceView sharedSurface] appendBootLogLine:[NSString stringWithFormat:@"[2/3] dlopen %@", jliPath.lastPathComponent]];
     void *jliHandle = dlopen(jliPath.UTF8String, RTLD_NOW | RTLD_GLOBAL);
     if (!jliHandle) {
         NSString *msg = [NSString stringWithFormat:@"dlopen(%@) 失败: %s", jliPath, dlerror()];
+        [[FCLAndroidSurfaceView sharedSurface] appendBootLogLine:msg];
         if (error) {
             *error = [NSError errorWithDomain:@"FCLInProcessJVM"
                                          code:2002
@@ -114,21 +146,31 @@ static NSString *locateJliDylib(NSString *javaHome) {
 
     JLI_Launch_func launchFn = (JLI_Launch_func)dlsym(jliHandle, "JLI_Launch");
     if (!launchFn) {
+        NSString *msg = @"libjli.dylib 中缺少 JLI_Launch 符号";
+        [[FCLAndroidSurfaceView sharedSurface] appendBootLogLine:msg];
         if (error) {
             *error = [NSError errorWithDomain:@"FCLInProcessJVM"
                                          code:2003
-                                     userInfo:@{NSLocalizedDescriptionKey: @"libjli.dylib 中缺少 JLI_Launch 符号"}];
+                                     userInfo:@{NSLocalizedDescriptionKey: msg}];
         }
         return NO;
     }
 
     setenv("JAVA_HOME", resolvedHome.UTF8String, 1);
+    NSString *libDir = [resolvedHome stringByAppendingPathComponent:@"lib"];
+    NSString *serverDir = [libDir stringByAppendingPathComponent:@"server"];
+    NSString *dyldPath = [NSString stringWithFormat:@"%@:%@", libDir, serverDir];
+    setenv("DYLD_LIBRARY_PATH", dyldPath.UTF8String, 1);
 
-    int argc = (int)arguments.count + 1;
+    NSMutableArray<NSString *> *fullArgs = [NSMutableArray array];
+    [fullArgs addObject:[NSString stringWithFormat:@"-Djava.home=%@", resolvedHome]];
+    [fullArgs addObjectsFromArray:arguments];
+
+    int argc = (int)fullArgs.count + 1;
     char **argv = calloc((size_t)argc + 1, sizeof(char *));
     argv[0] = strdup("java");
-    for (NSUInteger i = 0; i < arguments.count; i++) {
-        argv[i + 1] = strdup(arguments[i].UTF8String);
+    for (NSUInteger i = 0; i < fullArgs.count; i++) {
+        argv[i + 1] = strdup(fullArgs[i].UTF8String);
     }
 
     JVMThreadArgs *ctx = calloc(1, sizeof(JVMThreadArgs));
@@ -136,6 +178,7 @@ static NSString *locateJliDylib(NSString *javaHome) {
     ctx->argc = argc;
     ctx->argv = argv;
 
+    [[FCLAndroidSurfaceView sharedSurface] appendBootLogLine:@"[3/3] 启动 JVM 线程..."];
     pthread_t thread;
     pthread_attr_t attr;
     pthread_attr_init(&attr);

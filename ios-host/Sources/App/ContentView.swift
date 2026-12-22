@@ -43,11 +43,11 @@ final class FCLSurfaceHostViewController: UIViewController {
             metalHostView.topAnchor.constraint(equalTo: view.topAnchor),
             metalHostView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
-    }
 
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        tryStartAndroidRuntime()
+        // Kick off on next runloop tick without blocking UIKit main thread
+        DispatchQueue.main.async { [weak self] in
+            self?.tryStartAndroidRuntime()
+        }
     }
 
     private func setupJITOverlay() {
@@ -105,9 +105,12 @@ final class FCLSurfaceHostViewController: UIViewController {
             return
         }
 
+        jvmStarted = true
+        jitOverlay.isHidden = true
+
         let javaHome = Bundle.main.bundlePath + "/java_runtimes/java-17-openjdk"
         let fclJar = Bundle.main.bundlePath + "/fclcore-all.jar"
-        let execPath = Bundle.main.executablePath ?? ""
+        let execPath = FCLAndroidSurfaceView.nativeBinaryPath()
         let maxMem = max(512, min(4096, availMB / 2))
         let args = [
             "-Xms256m",
@@ -117,15 +120,19 @@ final class FCLSurfaceHostViewController: UIViewController {
             "com.fclios.FCLBootstrap"
         ]
 
-        surfaceView.setBootStatusText("正在拉起 OpenJDK 17 (-Xmx\(maxMem)m) 并绑定原生 Android Surface...")
-        do {
-            try FCLInProcessJVM.launch(withJavaHome: javaHome, arguments: args)
-            jvmStarted = true
-            jitOverlay.isHidden = true
-        } catch {
-            surfaceView.setBootStatusText("JVM 启动失败：\(error.localizedDescription)")
-            jitLabel.text = "同进程 OpenJDK 17 启动失败：\n\(error.localizedDescription)"
-            jitOverlay.isHidden = false
+        surfaceView.setBootStatusText("准备拉起 OpenJDK 17 (-Xmx\(maxMem)m)...")
+        // Launch dlopen + JLI_Launch on background queue so UIKit main thread never freezes
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            do {
+                try FCLInProcessJVM.launch(withJavaHome: javaHome, arguments: args)
+            } catch {
+                DispatchQueue.main.async {
+                    self?.jvmStarted = false
+                    self?.surfaceView.setBootStatusText("JVM 启动失败：\(error.localizedDescription)")
+                    self?.jitLabel.text = "同进程 OpenJDK 17 启动失败：\n\(error.localizedDescription)"
+                    self?.jitOverlay.isHidden = false
+                }
+            }
         }
     }
 }
