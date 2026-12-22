@@ -1,0 +1,336 @@
+package android.view;
+
+import android.content.Context;
+import android.graphics.Canvas;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import androidx.constraintlayout.widget.ConstraintLayout;
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.w3c.dom.Node;
+import org.w3c.dom.NodeList;
+import javax.xml.parsers.DocumentBuilderFactory;
+import java.io.File;
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * Pure-Java Android LayoutInflater & Resource Loader (Zero DEX, Zero NSXMLParser).
+ * Parses upstream fcl-res/layout/*.xml, values/strings.xml, values-zh/strings.xml,
+ * values/colors.xml, and drawable/*.xml shapes directly into Android View trees.
+ */
+public final class LayoutInflater {
+    private static final Map<String, String> STRINGS = new HashMap<>();
+    private static final Map<String, Integer> COLORS = new HashMap<>();
+    private static String resRoot = null;
+    private static boolean resourcesLoaded = false;
+
+    public static synchronized void ensureResourcesLoaded() {
+        if (resourcesLoaded) return;
+        resourcesLoaded = true;
+        try {
+            resRoot = ViewRootImpl.nGetResourceRootPath();
+        } catch (UnsatisfiedLinkError ignored) {
+            resRoot = "";
+        }
+        if (resRoot == null || resRoot.isEmpty()) return;
+        loadValuesXml(new File(resRoot, "values/strings.xml"), true);
+        loadValuesXml(new File(resRoot, "values-zh/strings.xml"), true);
+        loadValuesXml(new File(resRoot, "values/colors.xml"), false);
+    }
+
+    private static void loadValuesXml(File file, boolean isString) {
+        if (!file.exists()) return;
+        try {
+            Document doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file);
+            NodeList list = doc.getElementsByTagName(isString ? "string" : "color");
+            for (int i = 0; i < list.getLength(); i++) {
+                Element el = (Element) list.item(i);
+                String name = el.getAttribute("name");
+                String val = el.getTextContent();
+                if (name == null || val == null) continue;
+                val = val.trim().replace("\\n", "\n").replace("\\'", "'");
+                if (isString) {
+                    STRINGS.put(name, val);
+                } else {
+                    Integer c = parseHexColor(val);
+                    if (c != null) COLORS.put(name, c);
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    public static String resolveString(String raw) {
+        ensureResourcesLoaded();
+        if (raw == null) return "";
+        if (raw.startsWith("@string/")) {
+            String key = raw.substring("@string/".length());
+            return STRINGS.getOrDefault(key, key);
+        }
+        return raw;
+    }
+
+    public static int resolveColor(String raw, int fallback) {
+        ensureResourcesLoaded();
+        if (raw == null || raw.isEmpty()) return fallback;
+        if (raw.startsWith("#")) {
+            Integer c = parseHexColor(raw);
+            return c != null ? c : fallback;
+        }
+        if (raw.startsWith("@color/")) {
+            return COLORS.getOrDefault(raw.substring("@color/".length()), fallback);
+        }
+        if ("@android:color/white".equals(raw)) return 0xFFFFFFFF;
+        if ("@android:color/black".equals(raw)) return 0xFF000000;
+        if ("@android:color/transparent".equals(raw)) return 0x00000000;
+        if ("@android:color/darker_gray".equals(raw)) return 0xFFAAAAAA;
+        return fallback;
+    }
+
+    private static Integer parseHexColor(String hex) {
+        try {
+            String s = hex.startsWith("#") ? hex.substring(1) : hex;
+            long v = Long.parseLong(s, 16);
+            if (s.length() == 6) return (int) (0xFF000000L | v);
+            if (s.length() == 8) return (int) v;
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    public static View inflate(Context context, String layoutName) {
+        ensureResourcesLoaded();
+        if (resRoot == null || resRoot.isEmpty()) return new ConstraintLayout(context);
+        File file = new File(resRoot, "layout/" + (layoutName.endsWith(".xml") ? layoutName : layoutName + ".xml"));
+        if (!file.exists()) return new ConstraintLayout(context);
+        try {
+            Document doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file);
+            return buildElement(context, doc.getDocumentElement());
+        } catch (Exception e) {
+            return new ConstraintLayout(context);
+        }
+    }
+
+    private static View buildElement(Context context, Element el) {
+        String tag = el.getTagName();
+        String shortTag = tag.contains(".") ? tag.substring(tag.lastIndexOf('.') + 1) : tag;
+        View view;
+
+        switch (shortTag) {
+            case "ConstraintLayout":
+            case "FCLConstraintLayout":
+            case "CoordinatorLayout":
+            case "FCLUILayout":
+            case "ViewPager2":
+                view = new ConstraintLayout(context);
+                break;
+            case "LinearLayout":
+            case "LinearLayoutCompat":
+            case "FCLLinearLayout":
+            case "FCLAppBarLayout": {
+                LinearLayout ll = new LinearLayout(context);
+                String orient = el.getAttribute("android:orientation");
+                ll.setOrientation("horizontal".equals(orient) ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+                view = ll;
+                break;
+            }
+            case "FCLTextView":
+            case "TextView":
+            case "FCLDynamicIsland":
+            case "FCLButton":
+            case "Button": {
+                TextView tv = new TextView(context);
+                tv.setText(resolveString(el.getAttribute("android:text")));
+                float ts = parseDimen(el.getAttribute("android:textSize"), 14f);
+                tv.setTextSize(ts);
+                tv.setBold(el.getAttribute("android:textStyle").contains("bold"));
+                tv.setSingleLine("true".equals(el.getAttribute("android:singleLine")));
+                if (el.getAttribute("android:gravity").contains("center")) {
+                    tv.setTextAlign(Canvas.ALIGN_CENTER);
+                }
+                if ("FCLDynamicIsland".equals(shortTag)) {
+                    tv.setBackgroundColor(0xEB7797CF);
+                    tv.setBackgroundCornerRadius(14f);
+                    tv.setTextColor(0xFFFFFFFF);
+                    tv.setPadding(16, 6, 16, 6);
+                    tv.setText("Fold Craft Launcher");
+                } else if ("FCLButton".equals(shortTag) || "Button".equals(shortTag)) {
+                    tv.setBackgroundColor(0xEB7797CF);
+                    tv.setBackgroundCornerRadius(8f);
+                    tv.setTextColor(0xFFFFFFFF);
+                    tv.setTextAlign(Canvas.ALIGN_CENTER);
+                    tv.setPadding(14, 8, 14, 8);
+                    tv.setClickable(true);
+                }
+                view = tv;
+                break;
+            }
+            case "FCLMenuView":
+            case "FCLImageView":
+            case "ImageView":
+            case "FCLImageButton":
+            case "ImageButton": {
+                ImageView iv = new ImageView(context);
+                String src = el.getAttribute("android:src");
+                String bg = el.getAttribute("android:background");
+                if (src != null && src.startsWith("@drawable/")) {
+                    iv.setImageDrawableName(src.substring("@drawable/".length()));
+                } else if (bg != null && bg.startsWith("@drawable/ic_")) {
+                    iv.setImageDrawableName(bg.substring("@drawable/".length()));
+                }
+                if ("FCLMenuView".equals(shortTag)) {
+                    iv.setPadding(9, 9, 9, 9);
+                    iv.setImageTintColor(0xFF1A1A1A);
+                    iv.setBackgroundCornerRadius(8f);
+                    iv.setClickable(true);
+                } else if ("FCLImageButton".equals(shortTag) || "ImageButton".equals(shortTag)) {
+                    iv.setImageTintColor(0xFF222222);
+                    iv.setClickable(true);
+                }
+                view = iv;
+                break;
+            }
+            default:
+                view = new ConstraintLayout(context);
+                break;
+        }
+
+        // ID
+        String rawId = el.getAttribute("android:id");
+        if (rawId != null && !rawId.isEmpty()) {
+            view.setStringId(stripId(rawId));
+        }
+
+        // Visibility
+        String vis = el.getAttribute("android:visibility");
+        if ("gone".equals(vis)) view.setVisibility(View.GONE);
+        else if ("invisible".equals(vis)) view.setVisibility(View.INVISIBLE);
+
+        // Padding
+        int pad = (int) parseDimen(el.getAttribute("android:padding"), -1);
+        int padH = (int) parseDimen(el.getAttribute("android:paddingHorizontal"), pad);
+        int padV = (int) parseDimen(el.getAttribute("android:paddingVertical"), pad);
+        int pl = (int) parseDimen(el.getAttribute("android:paddingStart"), padH >= 0 ? padH : view.getPaddingLeft());
+        int pr = (int) parseDimen(el.getAttribute("android:paddingEnd"), padH >= 0 ? padH : view.getPaddingRight());
+        int pt = (int) parseDimen(el.getAttribute("android:paddingTop"), padV >= 0 ? padV : view.getPaddingTop());
+        int pb = (int) parseDimen(el.getAttribute("android:paddingBottom"), padV >= 0 ? padV : view.getPaddingBottom());
+        view.setPadding(Math.max(0, pl), Math.max(0, pt), Math.max(0, pr), Math.max(0, pb));
+
+        // Background shape/color
+        String bg = el.getAttribute("android:background");
+        if (bg != null && !bg.isEmpty() && !bg.startsWith("?") && !bg.startsWith("@drawable/ic_")) {
+            if (bg.startsWith("@drawable/")) {
+                applyShapeDrawable(view, bg.substring("@drawable/".length()));
+            } else {
+                int c = resolveColor(bg, 0);
+                if (c != 0) view.setBackgroundColor(c);
+            }
+        }
+
+        // Clickable
+        if ("true".equals(el.getAttribute("android:clickable"))) {
+            view.setClickable(true);
+        }
+
+        // LayoutParams
+        ViewGroup.LayoutParams lp = parseLayoutParams(el, shortTag);
+        view.setLayoutParams(lp);
+
+        // Recurse children
+        if (view instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) view;
+            NodeList nl = el.getChildNodes();
+            for (int i = 0; i < nl.getLength(); i++) {
+                Node n = nl.item(i);
+                if (n.getNodeType() == Node.ELEMENT_NODE) {
+                    View child = buildElement(context, (Element) n);
+                    vg.addView(child);
+                }
+            }
+        }
+        return view;
+    }
+
+    private static void applyShapeDrawable(View view, String name) {
+        if (resRoot == null) return;
+        File f = new File(resRoot, "drawable/" + name + ".xml");
+        if (!f.exists()) return;
+        try {
+            Document doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(f);
+            if (!"shape".equals(doc.getDocumentElement().getTagName())) return;
+            NodeList solids = doc.getElementsByTagName("solid");
+            if (solids.getLength() > 0) {
+                String col = ((Element) solids.item(0)).getAttribute("android:color");
+                view.setBackgroundColor(resolveColor(col, 0xCCFFFFFF));
+            }
+            NodeList corners = doc.getElementsByTagName("corners");
+            if (corners.getLength() > 0) {
+                Element c = (Element) corners.item(0);
+                float r = parseDimen(c.getAttribute("android:radius"), 0f);
+                if (r <= 0) r = parseDimen(c.getAttribute("android:topLeftRadius"), 0f);
+                if (r > 0) view.setBackgroundCornerRadius(r);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private static ViewGroup.LayoutParams parseLayoutParams(Element el, String shortTag) {
+        int w = parseLayoutDimen(el.getAttribute("android:layout_width"));
+        int h = parseLayoutDimen(el.getAttribute("android:layout_height"));
+        if ("FCLMenuView".equals(shortTag)) {
+            w = 42;
+            h = 42;
+        }
+        ViewGroup.LayoutParams lp = new ViewGroup.LayoutParams(w, h);
+
+        int m = (int) parseDimen(el.getAttribute("android:layout_margin"), 0);
+        int mh = (int) parseDimen(el.getAttribute("android:layout_marginHorizontal"), m);
+        int mv = (int) parseDimen(el.getAttribute("android:layout_marginVertical"), m);
+        lp.marginLeft = (int) parseDimen(el.getAttribute("android:layout_marginStart"), mh);
+        lp.marginRight = (int) parseDimen(el.getAttribute("android:layout_marginEnd"), mh);
+        lp.marginTop = (int) parseDimen(el.getAttribute("android:layout_marginTop"), mv);
+        lp.marginBottom = (int) parseDimen(el.getAttribute("android:layout_marginBottom"), mv);
+
+        String wPct = el.getAttribute("app:layout_constraintWidth_percent");
+        if (!wPct.isEmpty()) { try { lp.widthPercent = Float.parseFloat(wPct); } catch (Exception ignored) {} }
+        String hPct = el.getAttribute("app:layout_constraintHeight_percent");
+        if (!hPct.isEmpty()) { try { lp.heightPercent = Float.parseFloat(hPct); } catch (Exception ignored) {} }
+        String hBias = el.getAttribute("app:layout_constraintHorizontal_bias");
+        if (!hBias.isEmpty()) { try { lp.horizontalBias = Float.parseFloat(hBias); } catch (Exception ignored) {} }
+        String weight = el.getAttribute("android:layout_weight");
+        if (!weight.isEmpty()) { try { lp.weight = Float.parseFloat(weight); } catch (Exception ignored) {} }
+
+        lp.startToStartOf = stripNullable(el.getAttribute("app:layout_constraintStart_toStartOf"));
+        lp.startToEndOf = stripNullable(el.getAttribute("app:layout_constraintStart_toEndOf"));
+        lp.endToEndOf = stripNullable(el.getAttribute("app:layout_constraintEnd_toEndOf"));
+        lp.endToStartOf = stripNullable(el.getAttribute("app:layout_constraintEnd_toStartOf"));
+        lp.topToTopOf = stripNullable(el.getAttribute("app:layout_constraintTop_toTopOf"));
+        lp.topToBottomOf = stripNullable(el.getAttribute("app:layout_constraintTop_toBottomOf"));
+        lp.bottomToBottomOf = stripNullable(el.getAttribute("app:layout_constraintBottom_toBottomOf"));
+        lp.bottomToTopOf = stripNullable(el.getAttribute("app:layout_constraintBottom_toTopOf"));
+        return lp;
+    }
+
+    private static int parseLayoutDimen(String raw) {
+        if ("match_parent".equals(raw) || "fill_parent".equals(raw)) return ViewGroup.LayoutParams.MATCH_PARENT;
+        if ("wrap_content".equals(raw) || raw == null || raw.isEmpty()) return ViewGroup.LayoutParams.WRAP_CONTENT;
+        return (int) parseDimen(raw, ViewGroup.LayoutParams.WRAP_CONTENT);
+    }
+
+    private static float parseDimen(String raw, float fallback) {
+        if (raw == null || raw.isEmpty()) return fallback;
+        String s = raw.replace("dp", "").replace("dip", "").replace("sp", "").replace("px", "").trim();
+        try { return Float.parseFloat(s); } catch (Exception e) { return fallback; }
+    }
+
+    private static String stripNullable(String raw) {
+        if (raw == null || raw.isEmpty()) return null;
+        if ("parent".equals(raw)) return "parent";
+        return stripId(raw);
+    }
+
+    private static String stripId(String raw) {
+        if (raw.startsWith("@+id/")) return raw.substring("@+id/".length());
+        if (raw.startsWith("@id/")) return raw.substring("@id/".length());
+        return raw;
+    }
+}

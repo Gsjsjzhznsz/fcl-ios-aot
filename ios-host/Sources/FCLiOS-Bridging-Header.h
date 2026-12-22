@@ -5,5 +5,6 @@
 #import "Runtime/GraphicsBridge.h"
 #import "Runtime/InProcessJVM.h"
 #import "Runtime/AndroidUIKitBridge.h"
+#import "Runtime/AndroidSurfaceBridge.h"
 
 #endif
