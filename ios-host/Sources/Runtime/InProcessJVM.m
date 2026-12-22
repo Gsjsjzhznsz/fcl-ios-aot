@@ -4,6 +4,8 @@
 #include <dlfcn.h>
 #include <stdbool.h>
 #include <pthread.h>
+#include <signal.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -35,6 +37,8 @@ static void startStdioCapturePipe(void) {
         if (pipe(pipefd) != 0) return;
         dup2(pipefd[1], STDOUT_FILENO);
         dup2(pipefd[1], STDERR_FILENO);
+        setvbuf(stdout, NULL, _IONBF, 0);
+        setvbuf(stderr, NULL, _IONBF, 0);
         int readFd = pipefd[0];
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
             char buf[512];
@@ -56,7 +60,15 @@ static void startStdioCapturePipe(void) {
 
 static void *jvm_thread_entry(void *ctx) {
     JVMThreadArgs *args = (JVMThreadArgs *)ctx;
-    [[FCLAndroidSurfaceView sharedSurface] appendBootLogLine:@"[JVM] 调用 JLI_Launch..."];
+    [[FCLAndroidSurfaceView sharedSurface] appendBootLogLine:@"[JVM] 重置信号处理并调用 JLI_Launch..."];
+
+    // Match PojavLauncher iOS: reset signal handlers so HotSpot can install its own
+    signal(SIGSEGV, SIG_DFL);
+    signal(SIGPIPE, SIG_DFL);
+    signal(SIGBUS, SIG_DFL);
+    signal(SIGILL, SIG_DFL);
+    signal(SIGFPE, SIG_DFL);
+
     int rc = args->launchFn(
         args->argc, args->argv,
         0, NULL,
@@ -64,8 +76,11 @@ static void *jvm_thread_entry(void *ctx) {
         "17.0-ios",
         "17.0",
         "java",
-        "java",
-        false, false, false, 0
+        "openjdk",
+        false,
+        true,
+        false,
+        1
     );
     [[FCLAndroidSurfaceView sharedSurface] appendBootLogLine:[NSString stringWithFormat:@"[JVM] JLI_Launch 已退出，返回码=%d", rc]];
     for (int i = 0; i < args->argc; i++) {
@@ -131,8 +146,15 @@ static NSString *locateJliDylib(NSString *javaHome) {
         resolvedHome = [jliPath substringToIndex:libRange.location];
     }
 
+    setenv("JAVA_HOME", resolvedHome.UTF8String, 1);
+    setenv("INTERNAL_JLI_PATH", jliPath.UTF8String, 1);
+    NSString *libDir = [resolvedHome stringByAppendingPathComponent:@"lib"];
+    NSString *serverDir = [libDir stringByAppendingPathComponent:@"server"];
+    NSString *dyldPath = [NSString stringWithFormat:@"%@:%@", libDir, serverDir];
+    setenv("DYLD_LIBRARY_PATH", dyldPath.UTF8String, 1);
+
     [[FCLAndroidSurfaceView sharedSurface] appendBootLogLine:[NSString stringWithFormat:@"[2/3] dlopen %@", jliPath.lastPathComponent]];
-    void *jliHandle = dlopen(jliPath.UTF8String, RTLD_NOW | RTLD_GLOBAL);
+    void *jliHandle = dlopen(jliPath.UTF8String, RTLD_GLOBAL);
     if (!jliHandle) {
         NSString *msg = [NSString stringWithFormat:@"dlopen(%@) 失败: %s", jliPath, dlerror()];
         [[FCLAndroidSurfaceView sharedSurface] appendBootLogLine:msg];
@@ -156,19 +178,20 @@ static NSString *locateJliDylib(NSString *javaHome) {
         return NO;
     }
 
-    setenv("JAVA_HOME", resolvedHome.UTF8String, 1);
-    NSString *libDir = [resolvedHome stringByAppendingPathComponent:@"lib"];
-    NSString *serverDir = [libDir stringByAppendingPathComponent:@"server"];
-    NSString *dyldPath = [NSString stringWithFormat:@"%@:%@", libDir, serverDir];
-    setenv("DYLD_LIBRARY_PATH", dyldPath.UTF8String, 1);
-
+    // Mandatory Darwin/iOS OpenJDK 17 flags (aligned with PojavLauncher iOS)
     NSMutableArray<NSString *> *fullArgs = [NSMutableArray array];
+    [fullArgs addObject:@"-XstartOnFirstThread"];
+    [fullArgs addObject:@"-XX:+UnlockExperimentalVMOptions"];
+    [fullArgs addObject:@"-XX:+DisablePrimordialThreadGuardPages"];
+    [fullArgs addObject:@"-XX:-UseCompressedClassPointers"];
     [fullArgs addObject:[NSString stringWithFormat:@"-Djava.home=%@", resolvedHome]];
+    [fullArgs addObject:@"-Djava.awt.headless=true"];
     [fullArgs addObjectsFromArray:arguments];
 
+    NSString *javaBin = [resolvedHome stringByAppendingPathComponent:@"bin/java"];
     int argc = (int)fullArgs.count + 1;
     char **argv = calloc((size_t)argc + 1, sizeof(char *));
-    argv[0] = strdup("java");
+    argv[0] = strdup(javaBin.UTF8String);
     for (NSUInteger i = 0; i < fullArgs.count; i++) {
         argv[i + 1] = strdup(fullArgs[i].UTF8String);
     }

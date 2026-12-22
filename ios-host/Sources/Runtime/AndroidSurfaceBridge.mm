@@ -341,12 +341,17 @@ static CTFontRef createThreadSafeCTFont(CGFloat size, bool bold) {
 }
 
 - (void)setBootStatusText:(NSString *)text {
-    dispatch_async(dispatch_get_main_queue(), ^{
+    void (^apply)(void) = ^{
         [self.bootLogs removeAllObjects];
         [self.bootLogs addObject:text];
         self.bootStatusLabel.hidden = NO;
         self.bootStatusLabel.text = text;
-    });
+    };
+    if ([NSThread isMainThread]) {
+        apply();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), apply);
+    }
 }
 
 - (void)appendBootLogLine:(NSString *)line {

@@ -44,8 +44,8 @@ final class FCLSurfaceHostViewController: UIViewController {
             metalHostView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
 
-        // Kick off on next runloop tick without blocking UIKit main thread
-        DispatchQueue.main.async { [weak self] in
+        // Kick off after initial frame renders so status updates are visible immediately
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
             self?.tryStartAndroidRuntime()
         }
     }
@@ -100,6 +100,7 @@ final class FCLSurfaceHostViewController: UIViewController {
         let jit = fcl_ios_is_jit_enabled()
         let availMB = Int(fcl_ios_available_memory_bytes() / (1024 * 1024))
         if !jit {
+            surfaceView.setBootStatusText("等待 StikDebug JIT (可用内存: \(availMB) MB)")
             jitLabel.text = "需要通过 StikDebug 附加 JIT 才能在同进程 OpenJDK 17 中运行原生 Android UI 运行时。\n当前可用内存：\(availMB) MB"
             jitOverlay.isHidden = false
             return
@@ -111,18 +112,18 @@ final class FCLSurfaceHostViewController: UIViewController {
         let javaHome = Bundle.main.bundlePath + "/java_runtimes/java-17-openjdk"
         let fclJar = Bundle.main.bundlePath + "/fclcore-all.jar"
         let execPath = FCLAndroidSurfaceView.nativeBinaryPath()
-        let maxMem = max(512, min(4096, availMB / 2))
+        let maxMem = max(512, min(2048, availMB / 3))
         let args = [
-            "-Xms256m",
+            "-Xms128m",
             "-Xmx\(maxMem)m",
             "-Dfcl.ios.exec=\(execPath)",
             "-cp", fclJar,
             "com.fclios.FCLBootstrap"
         ]
 
-        surfaceView.setBootStatusText("准备拉起 OpenJDK 17 (-Xmx\(maxMem)m)...")
-        // Launch dlopen + JLI_Launch on background queue so UIKit main thread never freezes
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        surfaceView.setBootStatusText("准备拉起 OpenJDK 17 (-Xmx\(maxMem)m, JIT=ON)...")
+        // Delay 0.1s so UIKit renders the status text before dlopen/JLI_Launch begins
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.1) { [weak self] in
             do {
                 try FCLInProcessJVM.launch(withJavaHome: javaHome, arguments: args)
             } catch {
