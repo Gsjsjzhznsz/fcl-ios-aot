@@ -17,11 +17,21 @@ import java.util.concurrent.CountDownLatch;
 
 /**
  * Real in-process OpenJDK 17 Android UI runtime for Fold Craft Launcher on iOS (Zero DEX).
- * Inflates upstream activity_main.xml + ui_*.xml directly into Java android.view.View /
- * ConstraintLayout / ViewRootImpl, rendered via CoreGraphics JNI Canvas and driven by
- * iOS MotionEvent touch callbacks.
  */
 public final class FCLBootstrap {
+    static {
+        // Bind the already-loaded iOS FCLiOS executable into HotSpot's JNI NativeLibraries table
+        // so all Java_android_graphics_Canvas_* / ViewRootImpl_* / UIKitNativeBridge_* resolve!
+        String execPath = System.getProperty("fcl.ios.exec", "");
+        if (execPath != null && !execPath.isEmpty()) {
+            try {
+                System.load(execPath);
+            } catch (Throwable t) {
+                System.err.println("[FCLBootstrap] System.load(" + execPath + ") warning: " + t);
+            }
+        }
+    }
+
     private static final String[][] RENDERERS = {
         {"NGGL4ES", "Krypton Wrapper (NG-GL4ES)", "OpenGL ES", "libng_gl4es / ANGLE"},
         {"GL4ES", "Holy-GL4ES", "OpenGL ES", "libgl4es_114 / ANGLE"},
@@ -37,117 +47,113 @@ public final class FCLBootstrap {
     private static TextView versionHint;
     private static TextView startText;
     private static final Map<String, ImageView> menuButtons = new LinkedHashMap<>();
-    private static int selectedRendererIdx = 1; // Holy-GL4ES (OpenGL ES)
+    private static int selectedRendererIdx = 1;
     private static String activeTab = "home";
 
     public static void main(String[] args) {
-        appContext = new Context();
-        UIKitNativeBridge.nLog("FCLBootstrap", "Booting native Android ViewRootImpl on OpenJDK 17 (Zero DEX), FILES_DIR=" + FCLPath.FILES_DIR);
-
-        rootView = LayoutInflater.inflate(appContext, "activity_main");
-        rootView.setBackgroundDrawableName("background_light");
-
-        View leftMenu = rootView.findViewByStringId("left_menu");
-        if (leftMenu != null) {
-            leftMenu.setBackgroundColor(0xC8F4F4F4);
-            leftMenu.setBackgroundCornerRadius(8f);
-        }
-        View rightMenu = rootView.findViewByStringId("right_menu");
-        if (rightMenu != null) {
-            rightMenu.setBackgroundColor(0xD8F4F4F4);
-            rightMenu.setBackgroundCornerRadius(10f);
-        }
-
-        View v = rootView.findViewByStringId("ui_layout");
-        if (v instanceof ViewGroup) uiLayout = (ViewGroup) v;
-        View island = rootView.findViewByStringId("title");
-        if (island instanceof TextView) dynamicIsland = (TextView) island;
-
-        // Bind Left Menu FCLMenuView items
-        String[] tabs = {"home", "manage", "download", "controller", "multiplayer", "setting", "back"};
-        for (String id : tabs) {
-            View btn = rootView.findViewByStringId(id);
-            if (btn instanceof ImageView) {
-                ImageView iv = (ImageView) btn;
-                menuButtons.put(id, iv);
-                iv.setOnClickListener(clicked -> {
-                    if ("back".equals(id)) selectTab("home");
-                    else selectTab(id);
-                });
-            }
-        }
-
-        // Bind Right Menu Account
-        View avatar = rootView.findViewByStringId("avatar");
-        if (avatar instanceof ImageView) {
-            ((ImageView) avatar).setImageDrawableName("img_app");
-        }
-        View accName = rootView.findViewByStringId("account_name");
-        if (accName instanceof TextView) {
-            ((TextView) accName).setText("Steve");
-            ((TextView) accName).setTextAlign(Canvas.ALIGN_CENTER);
-        }
-        View accHint = rootView.findViewByStringId("account_hint");
-        if (accHint instanceof TextView) {
-            ((TextView) accHint).setText(LayoutInflater.resolveString("@string/account_methods_offline"));
-            ((TextView) accHint).setTextAlign(Canvas.ALIGN_CENTER);
-        }
-
-        // Bind Right Menu Version Card
-        View versionCard = rootView.findViewByStringId("version_card");
-        if (versionCard != null) {
-            versionCard.setBackgroundColor(0xDCFFFFFF);
-            versionCard.setBackgroundCornerRadius(8f);
-            versionCard.setOnClickListener(clicked -> selectTab("manage"));
-        }
-        View vIcon = rootView.findViewByStringId("icon");
-        if (vIcon instanceof ImageView) {
-            ((ImageView) vIcon).setImageDrawableName("img_grass");
-        }
-        View vName = rootView.findViewByStringId("version_name");
-        if (vName instanceof TextView) {
-            ((TextView) vName).setText("1.21.1-Fabric");
-        }
-        View vHint = rootView.findViewByStringId("version_hint");
-        if (vHint instanceof TextView) {
-            versionHint = (TextView) vHint;
-            versionHint.setVisibility(View.VISIBLE);
-            versionHint.setTextColor(0xFF4E5B73);
-            updateRendererHint();
-        }
-        View goSetting = rootView.findViewByStringId("go_setting");
-        if (goSetting != null) {
-            goSetting.setOnClickListener(clicked -> selectTab("setting"));
-        }
-        View vProgress = rootView.findViewByStringId("version_progress");
-        if (vProgress != null) vProgress.setVisibility(View.GONE);
-
-        // Bind Right Menu Start Button (`start`)
-        View startBtn = rootView.findViewByStringId("start");
-        if (startBtn != null) {
-            startBtn.setBackgroundColor(0xF07797CF);
-            startBtn.setBackgroundCornerRadius(8f);
-            startBtn.setOnClickListener(clicked -> onStartGame());
-        }
-        View iconStart = rootView.findViewByStringId("icon_start");
-        if (iconStart instanceof ImageView) {
-            ((ImageView) iconStart).setImageDrawableName("ic_start");
-            ((ImageView) iconStart).setImageTintColor(0xFFFFFFFF);
-        }
-        View ts = rootView.findViewByStringId("text_start");
-        if (ts instanceof TextView) {
-            startText = (TextView) ts;
-            startText.setTextColor(0xFFFFFFFF);
-            startText.setText(LayoutInflater.resolveString("@string/launch"));
-        }
-
-        selectTab("home");
-        ViewRootImpl.getInstance().setView(rootView);
-
-        // Keep OpenJDK 17 runtime thread alive so Android ViewRootImpl handles UI & touches continuously
         try {
+            appContext = new Context();
+            UIKitNativeBridge.nLog("FCLBootstrap", "Booting native Android ViewRootImpl on OpenJDK 17 (Zero DEX), FILES_DIR=" + FCLPath.FILES_DIR);
+
+            rootView = LayoutInflater.inflate(appContext, "activity_main");
+            rootView.setBackgroundDrawableName("background_light");
+
+            View leftMenu = rootView.findViewByStringId("left_menu");
+            if (leftMenu != null) {
+                leftMenu.setBackgroundColor(0xC8F4F4F4);
+                leftMenu.setBackgroundCornerRadius(8f);
+            }
+            View rightMenu = rootView.findViewByStringId("right_menu");
+            if (rightMenu != null) {
+                rightMenu.setBackgroundColor(0xD8F4F4F4);
+                rightMenu.setBackgroundCornerRadius(10f);
+            }
+
+            View v = rootView.findViewByStringId("ui_layout");
+            if (v instanceof ViewGroup) uiLayout = (ViewGroup) v;
+            View island = rootView.findViewByStringId("title");
+            if (island instanceof TextView) dynamicIsland = (TextView) island;
+
+            String[] tabs = {"home", "manage", "download", "controller", "multiplayer", "setting", "back"};
+            for (String id : tabs) {
+                View btn = rootView.findViewByStringId(id);
+                if (btn instanceof ImageView) {
+                    ImageView iv = (ImageView) btn;
+                    menuButtons.put(id, iv);
+                    iv.setOnClickListener(clicked -> {
+                        if ("back".equals(id)) selectTab("home");
+                        else selectTab(id);
+                    });
+                }
+            }
+
+            View avatar = rootView.findViewByStringId("avatar");
+            if (avatar instanceof ImageView) {
+                ((ImageView) avatar).setImageDrawableName("img_app");
+            }
+            View accName = rootView.findViewByStringId("account_name");
+            if (accName instanceof TextView) {
+                ((TextView) accName).setText("Steve");
+                ((TextView) accName).setTextAlign(Canvas.ALIGN_CENTER);
+            }
+            View accHint = rootView.findViewByStringId("account_hint");
+            if (accHint instanceof TextView) {
+                ((TextView) accHint).setText(LayoutInflater.resolveString("@string/account_methods_offline"));
+                ((TextView) accHint).setTextAlign(Canvas.ALIGN_CENTER);
+            }
+
+            View versionCard = rootView.findViewByStringId("version_card");
+            if (versionCard != null) {
+                versionCard.setBackgroundColor(0xDCFFFFFF);
+                versionCard.setBackgroundCornerRadius(8f);
+                versionCard.setOnClickListener(clicked -> selectTab("manage"));
+            }
+            View vIcon = rootView.findViewByStringId("icon");
+            if (vIcon instanceof ImageView) {
+                ((ImageView) vIcon).setImageDrawableName("img_grass");
+            }
+            View vName = rootView.findViewByStringId("version_name");
+            if (vName instanceof TextView) {
+                ((TextView) vName).setText("1.21.1-Fabric");
+            }
+            View vHint = rootView.findViewByStringId("version_hint");
+            if (vHint instanceof TextView) {
+                versionHint = (TextView) vHint;
+                versionHint.setVisibility(View.VISIBLE);
+                versionHint.setTextColor(0xFF4E5B73);
+                updateRendererHint();
+            }
+            View goSetting = rootView.findViewByStringId("go_setting");
+            if (goSetting != null) {
+                goSetting.setOnClickListener(clicked -> selectTab("setting"));
+            }
+            View vProgress = rootView.findViewByStringId("version_progress");
+            if (vProgress != null) vProgress.setVisibility(View.GONE);
+
+            View startBtn = rootView.findViewByStringId("start");
+            if (startBtn != null) {
+                startBtn.setBackgroundColor(0xF07797CF);
+                startBtn.setBackgroundCornerRadius(8f);
+                startBtn.setOnClickListener(clicked -> onStartGame());
+            }
+            View iconStart = rootView.findViewByStringId("icon_start");
+            if (iconStart instanceof ImageView) {
+                ((ImageView) iconStart).setImageDrawableName("ic_start");
+                ((ImageView) iconStart).setImageTintColor(0xFFFFFFFF);
+            }
+            View ts = rootView.findViewByStringId("text_start");
+            if (ts instanceof TextView) {
+                startText = (TextView) ts;
+                startText.setTextColor(0xFFFFFFFF);
+                startText.setText(LayoutInflater.resolveString("@string/launch"));
+            }
+
+            selectTab("home");
+            ViewRootImpl.getInstance().setView(rootView);
             new CountDownLatch(1).await();
-        } catch (InterruptedException ignored) {}
+        } catch (Throwable t) {
+            t.printStackTrace();
+        }
     }
 
     private static void updateRendererHint() {

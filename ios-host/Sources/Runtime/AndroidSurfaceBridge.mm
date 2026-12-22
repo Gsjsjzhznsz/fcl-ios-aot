@@ -22,7 +22,7 @@ static int gCanvasHeightPx = 0;
 static float gCanvasDensity = 2.0f;
 static NSMutableDictionary<NSString *, UIImage *> *gImageCache = nil;
 
-// MARK: - Minimal VectorDrawable XML Parser (CoreGraphics CGPath)
+// MARK: - Minimal VectorDrawable XML Parser (CoreGraphics CGPath, Thread-Safe)
 
 @interface FCLVectorPathParser : NSObject <NSXMLParserDelegate>
 @property (nonatomic, assign) CGFloat viewportW;
@@ -212,28 +212,27 @@ static CGMutablePathRef buildCGPathFromSVG(const char *d) {
     return path;
 }
 
-static UIImage *loadCachedDrawable(NSString *name, CGSize targetSize, uint32_t tintARGB) {
+static CGImageRef loadCachedCGImage(NSString *name, CGSize targetSize, uint32_t tintARGB) {
     if (!gImageCache) gImageCache = [NSMutableDictionary dictionary];
     NSString *key = [NSString stringWithFormat:@"%@_%dx%d_%u", name, (int)targetSize.width, (int)targetSize.height, tintARGB];
     UIImage *cached = gImageCache[key];
-    if (cached) return cached;
+    if (cached) return cached.CGImage;
 
     NSString *resDir = [[[NSBundle mainBundle] bundlePath] stringByAppendingPathComponent:@"fcl-res/drawable"];
     NSFileManager *fm = [NSFileManager defaultManager];
 
-    // 1. Raster images (.png, .jpg, .webp)
     for (NSString *ext in @[@"png", @"jpg", @"jpeg", @"webp"]) {
         NSString *p = [resDir stringByAppendingPathComponent:[NSString stringWithFormat:@"%@.%@", name, ext]];
         if ([fm fileExistsAtPath:p]) {
             UIImage *img = [UIImage imageWithContentsOfFile:p];
             if (img) {
                 gImageCache[key] = img;
-                return img;
+                return img.CGImage;
             }
         }
     }
 
-    // 2. VectorDrawable XML
+    // Pure thread-safe CoreGraphics CGBitmapContext VectorDrawable render (no UIKit UIGraphicsImageRenderer on background thread)
     NSString *xmlPath = [resDir stringByAppendingPathComponent:[NSString stringWithFormat:@"%@.xml", name]];
     NSData *data = [NSData dataWithContentsOfFile:xmlPath];
     if (data) {
@@ -242,15 +241,15 @@ static UIImage *loadCachedDrawable(NSString *name, CGSize targetSize, uint32_t t
         parser.delegate = delegate;
         [parser parse];
         if (delegate.isVector && delegate.pathDatas.count > 0) {
-            CGFloat w = MAX(16.0, targetSize.width);
-            CGFloat h = MAX(16.0, targetSize.height);
-            UIGraphicsImageRendererFormat *fmt = [[UIGraphicsImageRendererFormat alloc] init];
-            fmt.scale = gCanvasDensity;
-            fmt.opaque = NO;
-            UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(w, h) format:fmt];
-            UIImage *vecImg = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-                CGContextRef cg = ctx.CGContext;
-                CGContextScaleCTM(cg, w / MAX(1.0, delegate.viewportW), h / MAX(1.0, delegate.viewportH));
+            int wPx = (int)MAX(16.0, targetSize.width * gCanvasDensity);
+            int hPx = (int)MAX(16.0, targetSize.height * gCanvasDensity);
+            CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+            CGContextRef cg = CGBitmapContextCreate(NULL, wPx, hPx, 8, wPx * 4, cs,
+                                                    kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+            CGColorSpaceRelease(cs);
+            if (cg) {
+                CGContextTranslateCTM(cg, 0, hPx);
+                CGContextScaleCTM(cg, (CGFloat)wPx / MAX(1.0, delegate.viewportW), -(CGFloat)hPx / MAX(1.0, delegate.viewportH));
                 CGFloat a = ((tintARGB >> 24) & 0xFF) / 255.0;
                 CGFloat r = ((tintARGB >> 16) & 0xFF) / 255.0;
                 CGFloat g = ((tintARGB >> 8) & 0xFF) / 255.0;
@@ -263,10 +262,14 @@ static UIImage *loadCachedDrawable(NSString *name, CGSize targetSize, uint32_t t
                     CGContextFillPath(cg);
                     CGPathRelease(p);
                 }
-            }];
-            if (vecImg) {
-                gImageCache[key] = vecImg;
-                return vecImg;
+                CGImageRef cgImg = CGBitmapContextCreateImage(cg);
+                CGContextRelease(cg);
+                if (cgImg) {
+                    UIImage *img = [UIImage imageWithCGImage:cgImg];
+                    CGImageRelease(cgImg);
+                    gImageCache[key] = img;
+                    return img.CGImage;
+                }
             }
         }
     }
@@ -282,7 +285,16 @@ static void setCGColorFromARGB(CGContextRef ctx, jint argb, bool fill) {
     else CGContextSetRGBStrokeColor(ctx, r, g, b, a);
 }
 
-// MARK: - FCLAndroidSurfaceView (Native iOS Framebuffer + Touch Host)
+static CTFontRef createThreadSafeCTFont(CGFloat size, bool bold) {
+    CTFontRef base = CTFontCreateUIFontForLanguage(bold ? kCTFontUIFontEmphasizedSystem : kCTFontUIFontSystem, size, NULL);
+    return base;
+}
+
+// MARK: - FCLAndroidSurfaceView
+
+@interface FCLAndroidSurfaceView ()
+@property (nonatomic, strong) UILabel *bootStatusLabel;
+@end
 
 @implementation FCLAndroidSurfaceView
 
@@ -294,11 +306,33 @@ static void setCGColorFromARGB(CGContextRef ctx, jint argb, bool fill) {
     self = [super initWithFrame:frame];
     if (self) {
         gSurfaceView = self;
-        self.backgroundColor = [UIColor blackColor];
+        self.backgroundColor = [UIColor colorWithWhite:0.08 alpha:1.0];
         self.multipleTouchEnabled = YES;
         self.contentScaleFactor = [UIScreen mainScreen].scale;
+
+        _bootStatusLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+        _bootStatusLabel.translatesAutoresizingMaskIntoConstraints = NO;
+        _bootStatusLabel.textColor = [UIColor whiteColor];
+        _bootStatusLabel.font = [UIFont monospacedSystemFontOfSize:13 weight:UIFontWeightMedium];
+        _bootStatusLabel.numberOfLines = 0;
+        _bootStatusLabel.textAlignment = NSTextAlignmentCenter;
+        _bootStatusLabel.text = @"正在启动同进程 OpenJDK 17 原生 Android UI 运行时...";
+        [self addSubview:_bootStatusLabel];
+        [NSLayoutConstraint activateConstraints:@[
+            [_bootStatusLabel.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
+            [_bootStatusLabel.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+            [_bootStatusLabel.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.leadingAnchor constant:24],
+            [_bootStatusLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingAnchor constant:-24]
+        ]];
     }
     return self;
+}
+
+- (void)setBootStatusText:(NSString *)text {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self.bootStatusLabel.hidden = NO;
+        self.bootStatusLabel.text = text;
+    });
 }
 
 - (void)layoutSubviews {
@@ -347,22 +381,14 @@ static void setCGColorFromARGB(CGContextRef ctx, jint argb, bool fill) {
     });
 }
 
-- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    [self forwardTouchAction:0 touches:touches]; // MotionEvent.ACTION_DOWN
-}
-- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    [self forwardTouchAction:2 touches:touches]; // MotionEvent.ACTION_MOVE
-}
-- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    [self forwardTouchAction:1 touches:touches]; // MotionEvent.ACTION_UP
-}
-- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    [self forwardTouchAction:3 touches:touches]; // MotionEvent.ACTION_CANCEL
-}
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self forwardTouchAction:0 touches:touches]; }
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self forwardTouchAction:2 touches:touches]; }
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self forwardTouchAction:1 touches:touches]; }
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self forwardTouchAction:3 touches:touches]; }
 
 @end
 
-// MARK: - JNI Exports for android.view.ViewRootImpl & android.graphics.Canvas
+// MARK: - JNI Exports (100% Thread-Safe CoreGraphics + CoreText)
 
 FCL_JNI_EXPORT void JNICALL
 Java_android_view_ViewRootImpl_nRegisterNativeCallbacks(JNIEnv *env, jclass clazz) {
@@ -401,7 +427,6 @@ Java_android_graphics_Canvas_nBeginFrame(JNIEnv *env, jclass clazz, jint widthDp
         gCanvasWidthPx = wPx;
         gCanvasHeightPx = hPx;
     }
-    // Flip to Android top-left coordinate system in dp units
     CGContextSaveGState(gCanvasCtx);
     CGContextClearRect(gCanvasCtx, CGRectMake(0, 0, wPx, hPx));
     CGContextTranslateCTM(gCanvasCtx, 0, hPx);
@@ -418,6 +443,7 @@ Java_android_graphics_Canvas_nEndFrame(JNIEnv *env, jclass clazz) {
     dispatch_async(dispatch_get_main_queue(), ^{
         FCLAndroidSurfaceView *surface = [FCLAndroidSurfaceView sharedSurface];
         if (surface) {
+            surface.bootStatusLabel.hidden = YES;
             surface.layer.contents = (__bridge id)img;
             surface.layer.contentsScale = gCanvasDensity;
         }
@@ -426,23 +452,11 @@ Java_android_graphics_Canvas_nEndFrame(JNIEnv *env, jclass clazz) {
 }
 
 FCL_JNI_EXPORT void JNICALL
-Java_android_graphics_Canvas_nSave(JNIEnv *env, jclass clazz) {
-    (void)env; (void)clazz;
-    if (gCanvasCtx) CGContextSaveGState(gCanvasCtx);
-}
-
+Java_android_graphics_Canvas_nSave(JNIEnv *env, jclass clazz) { (void)env; (void)clazz; if (gCanvasCtx) CGContextSaveGState(gCanvasCtx); }
 FCL_JNI_EXPORT void JNICALL
-Java_android_graphics_Canvas_nRestore(JNIEnv *env, jclass clazz) {
-    (void)env; (void)clazz;
-    if (gCanvasCtx) CGContextRestoreGState(gCanvasCtx);
-}
-
+Java_android_graphics_Canvas_nRestore(JNIEnv *env, jclass clazz) { (void)env; (void)clazz; if (gCanvasCtx) CGContextRestoreGState(gCanvasCtx); }
 FCL_JNI_EXPORT void JNICALL
-Java_android_graphics_Canvas_nTranslate(JNIEnv *env, jclass clazz, jfloat dx, jfloat dy) {
-    (void)env; (void)clazz;
-    if (gCanvasCtx) CGContextTranslateCTM(gCanvasCtx, dx, dy);
-}
-
+Java_android_graphics_Canvas_nTranslate(JNIEnv *env, jclass clazz, jfloat dx, jfloat dy) { (void)env; (void)clazz; if (gCanvasCtx) CGContextTranslateCTM(gCanvasCtx, dx, dy); }
 FCL_JNI_EXPORT void JNICALL
 Java_android_graphics_Canvas_nClipRect(JNIEnv *env, jclass clazz, jfloat l, jfloat t, jfloat r, jfloat b) {
     (void)env; (void)clazz;
@@ -480,27 +494,40 @@ Java_android_graphics_Canvas_nDrawText(JNIEnv *env, jclass clazz, jstring jtext,
     if (utf) env->ReleaseStringUTFChars(jtext, utf);
     if (str.length == 0) return;
 
-    UIFont *font = bold ? [UIFont boldSystemFontOfSize:textSize] : [UIFont systemFontOfSize:textSize];
-    CGFloat a = ((argb >> 24) & 0xFF) / 255.0;
-    CGFloat r = ((argb >> 16) & 0xFF) / 255.0;
-    CGFloat g = ((argb >> 8) & 0xFF) / 255.0;
-    CGFloat b = (argb & 0xFF) / 255.0;
-    UIColor *color = [UIColor colorWithRed:r green:g blue:b alpha:a];
-
-    NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
-    ps.alignment = (align == 1) ? NSTextAlignmentCenter : ((align == 2) ? NSTextAlignmentRight : NSTextAlignmentLeft);
-    ps.lineBreakMode = NSLineBreakByTruncatingTail;
+    CTFontRef font = createThreadSafeCTFont(textSize, bold != JNI_FALSE);
+    CGFloat comps[4] = {
+        ((argb >> 16) & 0xFF) / 255.0,
+        ((argb >> 8) & 0xFF) / 255.0,
+        (argb & 0xFF) / 255.0,
+        ((argb >> 24) & 0xFF) / 255.0
+    };
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGColorRef cgColor = CGColorCreate(cs, comps);
+    CGColorSpaceRelease(cs);
 
     NSDictionary *attrs = @{
-        NSFontAttributeName: font,
-        NSForegroundColorAttributeName: color,
-        NSParagraphStyleAttributeName: ps
+        (__bridge id)kCTFontAttributeName: (__bridge id)font,
+        (__bridge id)kCTForegroundColorAttributeName: (__bridge id)cgColor
     };
+    CFAttributedStringRef attrStr = CFAttributedStringCreate(kCFAllocatorDefault, (__bridge CFStringRef)str, (__bridge CFDictionaryRef)attrs);
+    CTLineRef line = CTLineCreateWithAttributedString(attrStr);
 
-    UIGraphicsPushContext(gCanvasCtx);
-    CGRect drawRect = CGRectMake(x, y, maxW > 0 ? maxW : 2000, 1000);
-    [str drawWithRect:drawRect options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingTruncatesLastVisibleLine attributes:attrs context:nil];
-    UIGraphicsPopContext();
+    CGFloat ascent = 0, descent = 0, leading = 0;
+    double lineWidth = CTLineGetTypographicBounds(line, &ascent, &descent, &leading);
+    CGFloat drawX = x;
+    if (align == 1 && maxW > 0) drawX = x + MAX(0, (maxW - (CGFloat)lineWidth) * 0.5);
+    else if (align == 2 && maxW > 0) drawX = x + MAX(0, maxW - (CGFloat)lineWidth);
+
+    CGContextSaveGState(gCanvasCtx);
+    CGContextSetTextMatrix(gCanvasCtx, CGAffineTransformMakeScale(1.0, -1.0));
+    CGContextSetTextPosition(gCanvasCtx, drawX, y + ascent);
+    CTLineDraw(line, gCanvasCtx);
+    CGContextRestoreGState(gCanvasCtx);
+
+    CFRelease(line);
+    CFRelease(attrStr);
+    CGColorRelease(cgColor);
+    CFRelease(font);
 }
 
 FCL_JNI_EXPORT jfloat JNICALL
@@ -510,9 +537,15 @@ Java_android_graphics_Canvas_nMeasureTextWidth(JNIEnv *env, jclass clazz, jstrin
     const char *utf = env->GetStringUTFChars(jtext, NULL);
     NSString *str = utf ? [NSString stringWithUTF8String:utf] : @"";
     if (utf) env->ReleaseStringUTFChars(jtext, utf);
-    UIFont *font = bold ? [UIFont boldSystemFontOfSize:textSize] : [UIFont systemFontOfSize:textSize];
-    CGSize sz = [str sizeWithAttributes:@{NSFontAttributeName: font}];
-    return (jfloat)ceil(sz.width);
+    CTFontRef font = createThreadSafeCTFont(textSize, bold != JNI_FALSE);
+    NSDictionary *attrs = @{ (__bridge id)kCTFontAttributeName: (__bridge id)font };
+    CFAttributedStringRef attrStr = CFAttributedStringCreate(kCFAllocatorDefault, (__bridge CFStringRef)str, (__bridge CFDictionaryRef)attrs);
+    CTLineRef line = CTLineCreateWithAttributedString(attrStr);
+    double w = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
+    CFRelease(line);
+    CFRelease(attrStr);
+    CFRelease(font);
+    return (jfloat)ceil(w);
 }
 
 FCL_JNI_EXPORT void JNICALL
@@ -528,32 +561,27 @@ Java_android_graphics_Canvas_nDrawDrawable(JNIEnv *env, jclass clazz, jstring jn
     CGFloat h = MAX(0, b - t);
     if (w <= 0 || h <= 0) return;
 
-    UIImage *img = loadCachedDrawable(name, CGSizeMake(w, h), (uint32_t)tintArgb);
-    if (!img) return;
+    CGImageRef cgImg = loadCachedCGImage(name, CGSizeMake(w, h), (uint32_t)tintArgb);
+    if (!cgImg) return;
 
+    CGFloat iw = (CGFloat)CGImageGetWidth(cgImg);
+    CGFloat ih = (CGFloat)CGImageGetHeight(cgImg);
     CGRect dst = CGRectMake(l, t, w, h);
-    if (scaleType == 1) {
-        // CENTER_CROP (aspectFill, e.g. wallpaper)
-        CGFloat iw = img.size.width, ih = img.size.height;
-        if (iw > 0 && ih > 0) {
-            CGFloat s = MAX(w / iw, h / ih);
-            CGFloat dw = iw * s, dh = ih * s;
-            dst = CGRectMake(l + (w - dw) * 0.5, t + (h - dh) * 0.5, dw, dh);
-        }
-    } else if (scaleType == 2) {
-        // FIT_CENTER (aspectFit)
-        CGFloat iw = img.size.width, ih = img.size.height;
-        if (iw > 0 && ih > 0) {
-            CGFloat s = MIN(w / iw, h / ih);
-            CGFloat dw = iw * s, dh = ih * s;
-            dst = CGRectMake(l + (w - dw) * 0.5, t + (h - dh) * 0.5, dw, dh);
-        }
+    if (scaleType == 1 && iw > 0 && ih > 0) {
+        CGFloat s = MAX(w / iw, h / ih);
+        CGFloat dw = iw * s, dh = ih * s;
+        dst = CGRectMake(l + (w - dw) * 0.5, t + (h - dh) * 0.5, dw, dh);
+    } else if (scaleType == 2 && iw > 0 && ih > 0) {
+        CGFloat s = MIN(w / iw, h / ih);
+        CGFloat dw = iw * s, dh = ih * s;
+        dst = CGRectMake(l + (w - dw) * 0.5, t + (h - dh) * 0.5, dw, dh);
     }
 
-    UIGraphicsPushContext(gCanvasCtx);
+    // Pure thread-safe CGContextDrawImage (flip locally so image draws right-side up in top-left CTM)
     CGContextSaveGState(gCanvasCtx);
     CGContextClipToRect(gCanvasCtx, CGRectMake(l, t, w, h));
-    [img drawInRect:dst];
+    CGContextTranslateCTM(gCanvasCtx, dst.origin.x, dst.origin.y + dst.size.height);
+    CGContextScaleCTM(gCanvasCtx, 1.0, -1.0);
+    CGContextDrawImage(gCanvasCtx, CGRectMake(0, 0, dst.size.width, dst.size.height), cgImg);
     CGContextRestoreGState(gCanvasCtx);
-    UIGraphicsPopContext();
 }

@@ -20,11 +20,9 @@ final class FCLSurfaceHostViewController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = .black
 
-        // 1. Native Android Surface (CoreGraphics CGBitmapContext + MotionEvent touch forwarding)
         surfaceView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(surfaceView)
 
-        // 2. Metal Surface for OpenGL ES (ANGLE) / Vulkan (MoltenVK) game rendering
         metalHostView.translatesAutoresizingMaskIntoConstraints = false
         metalHostView.isHidden = true
         if let metalLayer = metalHostView.layer as? CAMetalLayer {
@@ -32,7 +30,6 @@ final class FCLSurfaceHostViewController: UIViewController {
         }
         view.addSubview(metalHostView)
 
-        // 3. Minimal JIT prompt overlay (shown ONLY when StikDebug JIT is not yet attached)
         setupJITOverlay()
 
         NSLayoutConstraint.activate([
@@ -110,19 +107,23 @@ final class FCLSurfaceHostViewController: UIViewController {
 
         let javaHome = Bundle.main.bundlePath + "/java_runtimes/java-17-openjdk"
         let fclJar = Bundle.main.bundlePath + "/fclcore-all.jar"
+        let execPath = Bundle.main.executablePath ?? ""
         let maxMem = max(512, min(4096, availMB / 2))
         let args = [
             "-Xms256m",
             "-Xmx\(maxMem)m",
+            "-Dfcl.ios.exec=\(execPath)",
             "-cp", fclJar,
             "com.fclios.FCLBootstrap"
         ]
 
+        surfaceView.setBootStatusText("正在拉起 OpenJDK 17 (-Xmx\(maxMem)m) 并绑定原生 Android Surface...")
         do {
             try FCLInProcessJVM.launch(withJavaHome: javaHome, arguments: args)
             jvmStarted = true
             jitOverlay.isHidden = true
         } catch {
+            surfaceView.setBootStatusText("JVM 启动失败：\(error.localizedDescription)")
             jitLabel.text = "同进程 OpenJDK 17 启动失败：\n\(error.localizedDescription)"
             jitOverlay.isHidden = false
         }

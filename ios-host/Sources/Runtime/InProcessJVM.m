@@ -47,6 +47,28 @@ static void *jvm_thread_entry(void *ctx) {
     return NULL;
 }
 
+static NSString *locateJliDylib(NSString *javaHome) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray<NSString *> *candidates = @[
+        [javaHome stringByAppendingPathComponent:@"lib/libjli.dylib"],
+        [javaHome stringByAppendingPathComponent:@"lib/jli/libjli.dylib"],
+        [javaHome stringByAppendingPathComponent:@"lib/aarch64/jli/libjli.dylib"]
+    ];
+    for (NSString *p in candidates) {
+        if ([fm fileExistsAtPath:p]) return p;
+    }
+    // Fallback: recursive scan inside java_runtimes
+    NSString *runtimesDir = [javaHome stringByDeletingLastPathComponent];
+    NSDirectoryEnumerator *en = [fm enumeratorAtPath:runtimesDir];
+    NSString *rel = nil;
+    while ((rel = [en nextObject])) {
+        if ([[rel lastPathComponent] isEqualToString:@"libjli.dylib"]) {
+            return [runtimesDir stringByAppendingPathComponent:rel];
+        }
+    }
+    return nil;
+}
+
 @implementation FCLInProcessJVM
 
 + (BOOL)launchWithJavaHome:(NSString *)javaHome
@@ -56,15 +78,32 @@ static void *jvm_thread_entry(void *ctx) {
         if (error) {
             *error = [NSError errorWithDomain:@"FCLInProcessJVM"
                                          code:2001
-                                     userInfo:@{NSLocalizedDescriptionKey: @"JIT is not enabled. Attach StikDebug first."}];
+                                     userInfo:@{NSLocalizedDescriptionKey: @"JIT 未开启，请先通过 StikDebug 附加调试。"}];
         }
         return NO;
     }
 
-    NSString *jliPath = [javaHome stringByAppendingPathComponent:@"lib/libjli.dylib"];
+    NSString *jliPath = locateJliDylib(javaHome);
+    if (!jliPath) {
+        NSString *msg = [NSString stringWithFormat:@"未在 %@ 中找到 libjli.dylib", javaHome];
+        if (error) {
+            *error = [NSError errorWithDomain:@"FCLInProcessJVM"
+                                         code:2002
+                                     userInfo:@{NSLocalizedDescriptionKey: msg}];
+        }
+        return NO;
+    }
+
+    // Derive real JAVA_HOME from located libjli.dylib
+    NSString *resolvedHome = javaHome;
+    NSRange libRange = [jliPath rangeOfString:@"/lib/"];
+    if (libRange.location != NSNotFound) {
+        resolvedHome = [jliPath substringToIndex:libRange.location];
+    }
+
     void *jliHandle = dlopen(jliPath.UTF8String, RTLD_NOW | RTLD_GLOBAL);
     if (!jliHandle) {
-        NSString *msg = [NSString stringWithFormat:@"Failed to dlopen %@: %s", jliPath, dlerror()];
+        NSString *msg = [NSString stringWithFormat:@"dlopen(%@) 失败: %s", jliPath, dlerror()];
         if (error) {
             *error = [NSError errorWithDomain:@"FCLInProcessJVM"
                                          code:2002
@@ -78,12 +117,12 @@ static void *jvm_thread_entry(void *ctx) {
         if (error) {
             *error = [NSError errorWithDomain:@"FCLInProcessJVM"
                                          code:2003
-                                     userInfo:@{NSLocalizedDescriptionKey: @"JLI_Launch symbol missing in libjli.dylib"}];
+                                     userInfo:@{NSLocalizedDescriptionKey: @"libjli.dylib 中缺少 JLI_Launch 符号"}];
         }
         return NO;
     }
 
-    setenv("JAVA_HOME", javaHome.UTF8String, 1);
+    setenv("JAVA_HOME", resolvedHome.UTF8String, 1);
 
     int argc = (int)arguments.count + 1;
     char **argv = calloc((size_t)argc + 1, sizeof(char *));
@@ -100,7 +139,6 @@ static void *jvm_thread_entry(void *ctx) {
     pthread_t thread;
     pthread_attr_t attr;
     pthread_attr_init(&attr);
-    // Reserve 8 MB thread stack for HotSpot + Minecraft main thread
     pthread_attr_setstacksize(&attr, 8 * 1024 * 1024);
     int rc = pthread_create(&thread, &attr, jvm_thread_entry, ctx);
     pthread_attr_destroy(&attr);
@@ -109,7 +147,7 @@ static void *jvm_thread_entry(void *ctx) {
         if (error) {
             *error = [NSError errorWithDomain:@"FCLInProcessJVM"
                                          code:2004
-                                     userInfo:@{NSLocalizedDescriptionKey: @"Failed to spawn JVM pthread."}];
+                                     userInfo:@{NSLocalizedDescriptionKey: @"无法创建 JVM pthread"}];
         }
         return NO;
     }
