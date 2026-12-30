@@ -1,8 +1,10 @@
 #import "InProcessJVM.h"
 #import "StikDebugJIT.h"
 #import "AndroidSurfaceBridge.h"
+#include <dirent.h>
 #include <dlfcn.h>
 #include <jni.h>
+#include <limits.h>
 #include <mach/mach.h>
 #include <pthread.h>
 #include <signal.h>
@@ -21,6 +23,59 @@ typedef struct {
     char **options;
     char *mainClass;
 } JVMCreateArgs;
+
+static BOOL detectDeviceHasTXM(void) {
+    if (@available(iOS 26.0, *)) {
+        DIR *d = opendir("/private/preboot");
+        if (!d) {
+            NSUInteger (*mgGetSInt64)(NSString *) = dlsym(RTLD_DEFAULT, "MGGetSInt64Answer");
+            if (mgGetSInt64) {
+                NSUInteger chipID = mgGetSInt64(@"ChipID");
+                switch (chipID) {
+                    case 0x8020: // A12
+                    case 0x8027: // A12X/Z
+                        return NO;
+                    case 0x8030: // A13
+                    case 0x8101: // A14
+                    case 0x8103: // M1
+                        if (@available(iOS 27.0, *)) return YES;
+                        return NO;
+                    default:
+                        return YES;
+                }
+            }
+            return YES;
+        }
+        struct dirent *dir;
+        char txmPath[PATH_MAX] = {0};
+        while ((dir = readdir(d)) != NULL) {
+            if (strlen(dir->d_name) == 96) {
+                snprintf(txmPath, sizeof(txmPath),
+                         "/private/preboot/%s/usr/standalone/firmware/FUD/Ap,TrustedExecutionMonitor.img4",
+                         dir->d_name);
+                break;
+            }
+        }
+        closedir(d);
+        if (txmPath[0] != '\0') {
+            return access(txmPath, F_OK) == 0;
+        }
+        return YES;
+    }
+    return NO;
+}
+
+// Exported symbol queried by AngelAuraMC OpenJDK 17.0.20 libjvm.dylib via dlsym(RTLD_DEFAULT, "DeviceHasTXM")
+// so that MirrorMappedCodeCache invokes BreakGetJITMapping (brk #0x69) instead of raw mmap(PROT_READ|PROT_EXEC).
+__attribute__((visibility("default"), used))
+BOOL DeviceHasTXM(void) {
+    static BOOL cached = NO;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        cached = detectDeviceHasTXM();
+    });
+    return cached;
+}
 
 #if defined(__arm64__)
 __attribute__((noinline, optnone, naked))
@@ -79,8 +134,13 @@ static void startStdioCapturePipe(void) {
 }
 
 static BOOL prepareTXMJITIfNeeded(NSError **error) {
+    BOOL hasTXM = DeviceHasTXM();
     if (@available(iOS 26.0, *)) {
+        setenv("XNU_HAS_TXM", hasTXM ? "1" : "0", 1);
 #if defined(__arm64__)
+        if (!hasTXM) {
+            return YES;
+        }
         NSString *bundlePath = [[NSBundle mainBundle] bundlePath];
         NSString *universalScriptPath = [bundlePath stringByAppendingPathComponent:@"UniversalJIT26.js"];
         NSString *extensionScriptPath = [bundlePath stringByAppendingPathComponent:@"UniversalJIT26Extension.js"];
@@ -110,7 +170,7 @@ static BOOL prepareTXMJITIfNeeded(NSError **error) {
 
         // Probe UniversalJIT26 debugger script via brk #0x69
         if (getppid() != 1) {
-            [[FCLAndroidSurfaceView sharedSurface] appendBootLogLine:@"[TXM] 正在与 StikDebug UniversalJIT26 握手..."];
+            [[FCLAndroidSurfaceView sharedSurface] appendBootLogLine:@"[TXM] 正在与 StikDebug UniversalJIT26 握手 (XNU_HAS_TXM=1)..."];
             void *probe = JIT26CreateRegionLegacy((size_t)getpagesize());
             if ((uint32_t)(uintptr_t)probe == 0x690000E0) {
                 NSString *extScript = [NSString stringWithContentsOfFile:extensionScriptPath
@@ -120,7 +180,7 @@ static BOOL prepareTXMJITIfNeeded(NSError **error) {
                     BreakSendJITScript(extScript.UTF8String, (size_t)extScript.length);
                     // Keep debugger attached for all brk #0x69 / #0xf00d calls during CodeCache allocation
                     JIT26SetDetachAfterFirstBr(NO);
-                    [[FCLAndroidSurfaceView sharedSurface] appendBootLogLine:@"[TXM] UniversalJIT26 扩展脚本已注入 (保持附加)"];
+                    [[FCLAndroidSurfaceView sharedSurface] appendBootLogLine:@"[TXM] UniversalJIT26 扩展脚本已注入 (DeviceHasTXM=1)"];
                 } else {
                     [[FCLAndroidSurfaceView sharedSurface] appendBootLogLine:@"[TXM] 警告: 缺少 UniversalJIT26Extension.js"];
                 }
@@ -330,7 +390,6 @@ static NSString *locateJvmDylib(NSString *javaHome) {
     [opts addObject:@"-XX:-UseCompressedClassPointers"];
     if (@available(iOS 26.0, *)) {
         // iOS 26/27 TXM + StikDebug RX mirror region is bounded at 64MB.
-        // Default 240MB places CodeHeap 'non-nmethods' (StubRoutines::call_stub) at +117MB -> SIGBUS.
         [opts addObject:@"-XX:ReservedCodeCacheSize=64m"];
         [opts addObject:@"-XX:InitialCodeCacheSize=48m"];
         [opts addObject:@"-XX:CodeCacheExpansionSize=8m"];
@@ -362,7 +421,7 @@ static NSString *locateJvmDylib(NSString *javaHome) {
     }
     ctx->mainClass = strdup(mainClass.UTF8String);
 
-    [[FCLAndroidSurfaceView sharedSurface] appendBootLogLine:@"[3/3] 启动 JVM 线程 (CodeCache=64m)..."];
+    [[FCLAndroidSurfaceView sharedSurface] appendBootLogLine:@"[3/3] 启动 JVM 线程 (TXM=1, CodeCache=64m)..."];
     pthread_t thread;
     pthread_attr_t attr;
     pthread_attr_init(&attr);
