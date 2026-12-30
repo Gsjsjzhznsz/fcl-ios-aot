@@ -118,11 +118,15 @@ static BOOL prepareTXMJITIfNeeded(NSError **error) {
                                                                    error:nil];
                 if (extScript.length > 0) {
                     BreakSendJITScript(extScript.UTF8String, (size_t)extScript.length);
-                    JIT26SetDetachAfterFirstBr(YES);
-                    [[FCLAndroidSurfaceView sharedSurface] appendBootLogLine:@"[TXM] UniversalJIT26 扩展脚本已注入"];
+                    // Keep debugger attached for all brk #0x69 / #0xf00d calls during CodeCache allocation
+                    JIT26SetDetachAfterFirstBr(NO);
+                    [[FCLAndroidSurfaceView sharedSurface] appendBootLogLine:@"[TXM] UniversalJIT26 扩展脚本已注入 (保持附加)"];
+                } else {
+                    [[FCLAndroidSurfaceView sharedSurface] appendBootLogLine:@"[TXM] 警告: 缺少 UniversalJIT26Extension.js"];
                 }
-                // Let HotSpot handle EXC_BAD_ACCESS directly without debugger stalls
+                // Let HotSpot handle EXC_BAD_ACCESS and all non-breakpoint exceptions directly without debugger stalls
                 task_set_exception_ports(mach_task_self(), EXC_MASK_BAD_ACCESS, 0, EXCEPTION_DEFAULT, MACHINE_THREAD_STATE);
+                task_set_exception_ports(mach_task_self(), EXC_MASK_ALL & ~EXC_MASK_BREAKPOINT, 0, EXCEPTION_DEFAULT, THREAD_STATE_NONE);
             } else {
                 if (probe && probe != MAP_FAILED) {
                     munmap(probe, (size_t)getpagesize());
@@ -325,6 +329,11 @@ static NSString *locateJvmDylib(NSString *javaHome) {
     [opts addObject:@"-XX:+DisablePrimordialThreadGuardPages"];
     [opts addObject:@"-XX:-UseCompressedClassPointers"];
     if (@available(iOS 26.0, *)) {
+        // iOS 26/27 TXM + StikDebug RX mirror region is bounded at 64MB.
+        // Default 240MB places CodeHeap 'non-nmethods' (StubRoutines::call_stub) at +117MB -> SIGBUS.
+        [opts addObject:@"-XX:ReservedCodeCacheSize=64m"];
+        [opts addObject:@"-XX:InitialCodeCacheSize=48m"];
+        [opts addObject:@"-XX:CodeCacheExpansionSize=8m"];
         [opts addObject:@"-XX:+MirrorMappedCodeCache"];
     }
     [opts addObject:[NSString stringWithFormat:@"-Djava.home=%@", resolvedHome]];
@@ -353,7 +362,7 @@ static NSString *locateJvmDylib(NSString *javaHome) {
     }
     ctx->mainClass = strdup(mainClass.UTF8String);
 
-    [[FCLAndroidSurfaceView sharedSurface] appendBootLogLine:@"[3/3] 启动 JVM 线程..."];
+    [[FCLAndroidSurfaceView sharedSurface] appendBootLogLine:@"[3/3] 启动 JVM 线程 (CodeCache=64m)..."];
     pthread_t thread;
     pthread_attr_t attr;
     pthread_attr_init(&attr);
