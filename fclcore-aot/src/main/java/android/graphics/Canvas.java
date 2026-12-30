@@ -2,10 +2,6 @@ package android.graphics;
 
 import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * Pure-Java Android Canvas delegating directly to iOS CoreGraphics / CoreText via JNI,
- * with in-memory text measurement caching to avoid redundant JNI hops during layout.
- */
 public class Canvas {
     public static final int ALIGN_LEFT = 0;
     public static final int ALIGN_CENTER = 1;
@@ -16,6 +12,10 @@ public class Canvas {
     public static final int SCALE_FIT_CENTER = 2;
 
     private static final ConcurrentHashMap<String, Float> TEXT_WIDTH_CACHE = new ConcurrentHashMap<>();
+    private int saveCount = 0;
+
+    public Canvas() {}
+    public Canvas(Bitmap bitmap) {}
 
     public static native void nBeginFrame(int widthDp, int heightDp, float density);
     public static native void nEndFrame();
@@ -28,28 +28,75 @@ public class Canvas {
     public static native float nMeasureTextWidth(String text, float textSize, boolean bold);
     public static native void nDrawDrawable(String name, float l, float t, float r, float b, int scaleType, int tintArgb);
 
-    public void save() { nSave(); }
-    public void restore() { nRestore(); }
+    public int save() { nSave(); return ++saveCount; }
+    public void restore() { nRestore(); if (saveCount > 0) saveCount--; }
+    public void restoreToCount(int count) { while (saveCount >= count && saveCount > 0) restore(); }
     public void translate(float dx, float dy) { nTranslate(dx, dy); }
-    public void clipRect(float l, float t, float r, float b) { nClipRect(l, t, r, b); }
+    public boolean clipRect(float l, float t, float r, float b) { nClipRect(l, t, r, b); return true; }
+    public boolean clipRect(int l, int t, int r, int b) { nClipRect(l, t, r, b); return true; }
+    public boolean clipRect(RectF r) { return r != null && clipRect(r.left, r.top, r.right, r.bottom); }
+    public boolean clipRect(Rect r) { return r != null && clipRect(r.left, r.top, r.right, r.bottom); }
+    public boolean clipPath(Path path) { return true; }
 
     public void drawRoundRect(float l, float t, float r, float b, float rx, float ry, int argb) {
         nDrawRoundRect(l, t, r, b, rx, ry, argb, false, 0f);
     }
-
     public void strokeRoundRect(float l, float t, float r, float b, float rx, float ry, int argb, float strokeWidth) {
         nDrawRoundRect(l, t, r, b, rx, ry, argb, true, strokeWidth);
     }
+    public void drawRect(float l, float t, float r, float b, Paint paint) {
+        if (paint != null) {
+            boolean stroke = paint.getStyle() == Paint.Style.STROKE;
+            nDrawRoundRect(l, t, r, b, 0f, 0f, paint.getColor(), stroke, stroke ? paint.getStrokeWidth() : 0f);
+        }
+    }
+    public void drawRect(Rect r, Paint paint) { if (r != null) drawRect(r.left, r.top, r.right, r.bottom, paint); }
+    public void drawRect(RectF r, Paint paint) { if (r != null) drawRect(r.left, r.top, r.right, r.bottom, paint); }
+    public void drawRoundRect(RectF rect, float rx, float ry, Paint paint) {
+        if (rect != null && paint != null) drawRoundRect(rect.left, rect.top, rect.right, rect.bottom, rx, ry, paint);
+    }
+    public void drawRoundRect(float l, float t, float r, float b, float rx, float ry, Paint paint) {
+        if (paint != null) {
+            boolean stroke = paint.getStyle() == Paint.Style.STROKE;
+            nDrawRoundRect(l, t, r, b, rx, ry, paint.getColor(), stroke, stroke ? paint.getStrokeWidth() : 0f);
+        }
+    }
+    public void drawCircle(float cx, float cy, float radius, Paint paint) {
+        if (paint != null) drawRoundRect(cx - radius, cy - radius, cx + radius, cy + radius, radius, radius, paint);
+    }
+    public void drawLine(float startX, float startY, float stopX, float stopY, Paint paint) {}
+    public void drawPath(Path path, Paint paint) {}
 
     public void drawText(String text, float x, float y, float maxW, float textSize, int argb, boolean bold, int align) {
         if (text == null || text.isEmpty()) return;
         nDrawText(text, x, y, maxW, textSize, argb, bold, align);
     }
-
+    public void drawText(String text, float x, float y, Paint paint) {
+        if (text != null && paint != null) drawText(text, x, y, 4096f, paint.getTextSize(), paint.getColor(), false, ALIGN_LEFT);
+    }
+    public void drawText(CharSequence text, int start, int end, float x, float y, Paint paint) {
+        if (text != null) drawText(text.subSequence(start, end).toString(), x, y, paint);
+    }
     public void drawDrawable(String name, float l, float t, float r, float b, int scaleType, int tintArgb) {
         if (name == null || name.isEmpty()) return;
         nDrawDrawable(name, l, t, r, b, scaleType, tintArgb);
     }
+    public void drawBitmap(Bitmap bitmap, float left, float top, Paint paint) {}
+    public void drawBitmap(Bitmap bitmap, Rect src, Rect dst, Paint paint) {}
+    public void drawBitmap(Bitmap bitmap, Rect src, RectF dst, Paint paint) {}
+    public void drawBitmap(Bitmap bitmap, Matrix matrix, Paint paint) {}
+    public void drawColor(int color) { nDrawRoundRect(0, 0, getWidth(), getHeight(), 0, 0, color, false, 0f); }
+    public void drawColor(int color, PorterDuff.Mode mode) { drawColor(color); }
+    public void scale(float sx, float sy) {}
+    public void scale(float sx, float sy, float px, float py) {}
+    public void rotate(float degrees) {}
+    public void rotate(float degrees, float px, float py) {}
+    public int saveLayer(RectF bounds, Paint paint) { return save(); }
+    public int saveLayer(float l, float t, float r, float b, Paint paint) { return save(); }
+    public int saveLayer(RectF bounds, Paint paint, int saveFlags) { return save(); }
+    public void setBitmap(Bitmap bitmap) {}
+    public int getWidth() { return 1194; }
+    public int getHeight() { return 834; }
 
     public static float measureTextWidth(String text, float textSize, boolean bold) {
         if (text == null || text.isEmpty()) return 0f;
@@ -61,4 +108,8 @@ public class Canvas {
         TEXT_WIDTH_CACHE.put(key, w);
         return w;
     }
+
+
+    public void drawRGB(int r, int g, int b) { drawColor(0xFF000000 | ((r & 0xFF) << 16) | ((g & 0xFF) << 8) | (b & 0xFF)); }
+
 }

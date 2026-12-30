@@ -23,4 +23,11 @@ public class Build {
         public static final int TIRAMISU = 33;
         public static final int UPSIDE_DOWN_CAKE = 34;
     }
+
+
+    public static final String[] SUPPORTED_64_BIT_ABIS = new String[] { "arm64-v8a" };
+    public static final String[] SUPPORTED_32_BIT_ABIS = new String[] {};
+    public static final String HARDWARE = "apple";
+    public static final String PRODUCT = "iPad";
+
 }

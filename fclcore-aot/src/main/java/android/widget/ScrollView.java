@@ -195,4 +195,13 @@ public class ScrollView extends ViewGroup {
         }
         return false;
     }
+
+
+    public ScrollView(Context context, android.util.AttributeSet attrs) { this(context); }
+    public ScrollView(Context context, android.util.AttributeSet attrs, int defStyleAttr) { this(context); }
+    public void setFillViewport(boolean fillViewport) {}
+    public void fullScroll(int direction) {}
+    public void smoothScrollTo(int x, int y) { scrollTo(x, y); }
+    public void scrollTo(int x, int y) {}
+
 }

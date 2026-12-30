@@ -1,0 +1,133 @@
+package androidx.viewpager2.widget;
+
+import android.content.Context;
+import android.util.AttributeSet;
+import android.view.View;
+import android.view.ViewGroup;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.recyclerview.widget.RecyclerView;
+import java.util.ArrayList;
+import java.util.List;
+
+public class ViewPager2 extends ViewGroup {
+    public static final int ORIENTATION_HORIZONTAL = 0;
+    public static final int ORIENTATION_VERTICAL = 1;
+    public static final int OFFSCREEN_PAGE_LIMIT_DEFAULT = -1;
+    public static final int SCROLL_STATE_IDLE = 0;
+    public static final int SCROLL_STATE_DRAGGING = 1;
+    public static final int SCROLL_STATE_SETTLING = 2;
+
+    public static abstract class OnPageChangeCallback {
+        public void onPageScrolled(int position, float positionOffset, int positionOffsetPixels) {}
+        public void onPageSelected(int position) {}
+        public void onPageScrollStateChanged(int state) {}
+    }
+
+    public interface PageTransformer {
+        void transformPage(@NonNull View page, float position);
+    }
+
+    private RecyclerView.Adapter adapter;
+    private int currentItem = 0;
+    private int orientation = ORIENTATION_HORIZONTAL;
+    private int offscreenPageLimit = OFFSCREEN_PAGE_LIMIT_DEFAULT;
+    private boolean userInputEnabled = true;
+    private final List<OnPageChangeCallback> callbacks = new ArrayList<>();
+    private final RecyclerView internalRecyclerView;
+    private RecyclerView.ViewHolder currentHolder;
+
+    public ViewPager2(Context context) { this(context, null); }
+    public ViewPager2(Context context, AttributeSet attrs) {
+        super(context, attrs);
+        this.internalRecyclerView = new RecyclerView(context);
+    }
+
+    public void setAdapter(@Nullable RecyclerView.Adapter adapter) {
+        this.adapter = adapter;
+        if (adapter != null && adapter.getItemCount() > 0) {
+            mountPage(Math.min(currentItem, adapter.getItemCount() - 1));
+        }
+    }
+
+    public RecyclerView.Adapter getAdapter() { return adapter; }
+
+    public int getCurrentItem() { return currentItem; }
+
+    public void setCurrentItem(int item) { setCurrentItem(item, true); }
+
+    @SuppressWarnings("unchecked")
+    public void setCurrentItem(int item, boolean smoothScroll) {
+        if (adapter == null || item < 0 || item >= adapter.getItemCount()) return;
+        this.currentItem = item;
+        mountPage(item);
+        for (OnPageChangeCallback cb : new ArrayList<>(callbacks)) {
+            cb.onPageSelected(item);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void mountPage(int position) {
+        if (adapter == null || position < 0 || position >= adapter.getItemCount()) return;
+        removeAllViews();
+        int viewType = adapter.getItemViewType(position);
+        RecyclerView.ViewHolder vh = adapter.onCreateViewHolder(this, viewType);
+        adapter.onBindViewHolder(vh, position);
+        currentHolder = vh;
+        if (vh != null && vh.itemView != null) {
+            vh.itemView.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            addView(vh.itemView);
+        }
+        requestLayout();
+        invalidate();
+    }
+
+    public void setOrientation(int orientation) { this.orientation = orientation; }
+    public int getOrientation() { return orientation; }
+    public void setOffscreenPageLimit(int limit) { this.offscreenPageLimit = limit; }
+    public int getOffscreenPageLimit() { return offscreenPageLimit; }
+    public void setUserInputEnabled(boolean enabled) { this.userInputEnabled = enabled; }
+    public boolean isUserInputEnabled() { return userInputEnabled; }
+    public void setPageTransformer(@Nullable PageTransformer transformer) {}
+
+    public void registerOnPageChangeCallback(@NonNull OnPageChangeCallback callback) {
+        if (!callbacks.contains(callback)) callbacks.add(callback);
+    }
+
+    public void unregisterOnPageChangeCallback(@NonNull OnPageChangeCallback callback) {
+        callbacks.remove(callback);
+    }
+
+    @Override
+    public View getChildAt(int index) {
+        if (index == 0 && getChildCount() == 0) return internalRecyclerView;
+        return super.getChildAt(index);
+    }
+
+    @Override
+    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        int w = MeasureSpec.getSize(widthMeasureSpec);
+        int h = MeasureSpec.getSize(heightMeasureSpec);
+        for (int i = 0; i < getChildCount(); i++) {
+            View c = super.getChildAt(i);
+            if (c != null && c.getVisibility() != GONE) {
+                c.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
+                          MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY));
+            }
+        }
+        setMeasuredDimension(w, h);
+    }
+
+    @Override
+    protected void onLayout(boolean changed, int l, int t, int r, int b) {
+        int w = r - l;
+        int h = b - t;
+        for (int i = 0; i < getChildCount(); i++) {
+            View c = super.getChildAt(i);
+            if (c != null && c.getVisibility() != GONE) {
+                c.layout(0, 0, w, h);
+            }
+        }
+    }
+}

@@ -33,4 +33,24 @@ public class Bitmap {
             }
         }
     }
+
+
+    public static Bitmap createBitmap(Bitmap source, int x, int y, int width, int height) {
+        return createBitmap(width, height, Config.ARGB_8888);
+    }
+    public static Bitmap createBitmap(Bitmap source, int x, int y, int width, int height, Matrix m, boolean filter) {
+        return createBitmap(width, height, Config.ARGB_8888);
+    }
+    public static Bitmap createScaledBitmap(Bitmap src, int dstW, int dstH, boolean filter) {
+        return createBitmap(dstW, dstH, Config.ARGB_8888);
+    }
+
+
+
+    public enum CompressFormat { JPEG, PNG, WEBP, WEBP_LOSSY, WEBP_LOSSLESS }
+    public void setPixels(int[] pixels, int offset, int stride, int x, int y, int width, int height) {}
+    public void recycle() {}
+    public boolean isRecycled() { return false; }
+    public boolean compress(CompressFormat format, int quality, java.io.OutputStream stream) { return true; }
+
 }

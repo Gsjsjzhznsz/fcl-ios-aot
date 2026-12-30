@@ -1,0 +1,32 @@
+package android.view.inputmethod;
+import android.os.Bundle;
+import android.os.Handler;
+import android.view.KeyEvent;
+public interface InputConnection {
+    boolean commitText(CharSequence text, int newCursorPosition);
+    boolean setComposingText(CharSequence text, int newCursorPosition);
+    boolean finishComposingText();
+    boolean deleteSurroundingText(int beforeLength, int afterLength);
+    boolean deleteSurroundingTextInCodePoints(int beforeLength, int afterLength);
+    boolean sendKeyEvent(KeyEvent event);
+    boolean beginBatchEdit();
+    boolean endBatchEdit();
+    boolean clearMetaKeyStates(int states);
+    void closeConnection();
+    boolean commitCompletion(CompletionInfo text);
+    boolean commitContent(InputContentInfo inputContentInfo, int flags, Bundle opts);
+    boolean commitCorrection(CorrectionInfo correctionInfo);
+    int getCursorCapsMode(int reqModes);
+    ExtractedText getExtractedText(ExtractedTextRequest request, int flags);
+    Handler getHandler();
+    CharSequence getSelectedText(int flags);
+    CharSequence getTextAfterCursor(int n, int flags);
+    CharSequence getTextBeforeCursor(int n, int flags);
+    boolean performContextMenuAction(int id);
+    boolean performEditorAction(int editorAction);
+    boolean performPrivateCommand(String action, Bundle data);
+    boolean reportFullscreenMode(boolean enabled);
+    boolean requestCursorUpdates(int cursorUpdateMode);
+    boolean setComposingRegion(int start, int end);
+    boolean setSelection(int start, int end);
+}

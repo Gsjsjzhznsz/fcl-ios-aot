@@ -28,4 +28,13 @@ public final class Log {
         }
         return 0;
     }
+
+
+    public static String getStackTraceString(Throwable tr) {
+        if (tr == null) return "";
+        java.io.StringWriter sw = new java.io.StringWriter();
+        tr.printStackTrace(new java.io.PrintWriter(sw));
+        return sw.toString();
+    }
+
 }

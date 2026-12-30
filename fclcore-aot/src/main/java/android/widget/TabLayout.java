@@ -122,4 +122,9 @@ public class TabLayout extends LinearLayout {
             }
         }
     }
+
+
+    public TabLayout(Context context, android.util.AttributeSet attrs) { super(context, attrs); }
+    public TabLayout(Context context, android.util.AttributeSet attrs, int defStyleAttr) { super(context, attrs, defStyleAttr); }
+
 }

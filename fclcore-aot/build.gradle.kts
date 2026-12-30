@@ -14,6 +14,13 @@ java {
 
 kotlin {
     jvmToolchain(17)
+    compilerOptions {
+        freeCompilerArgs.addAll(
+            "-Xmulti-dollar-interpolation",
+            "-Xwhen-guards",
+            "-Xjvm-default=all"
+        )
+    }
 }
 
 repositories {

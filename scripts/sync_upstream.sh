@@ -9,19 +9,23 @@ EXTRACT_DIR="$ROOT_DIR/build/extracted-fclcore/src/main/java"
 RES_OUT_DIR="$ROOT_DIR/build/fcl-res"
 PATCH_DIR="$ROOT_DIR/patches"
 
-echo "==> [1/5] Syncing upstream FoldCraftLauncher ($UPSTREAM_BRANCH)..."
-if [ ! -d "$UPSTREAM_DIR/.git" ]; then
-  mkdir -p "$(dirname "$UPSTREAM_DIR")"
-  git clone --depth 1 --branch "$UPSTREAM_BRANCH" "$UPSTREAM_REPO" "$UPSTREAM_DIR"
-else
-  git -C "$UPSTREAM_DIR" fetch origin "$UPSTREAM_BRANCH" --depth 1
-  git -C "$UPSTREAM_DIR" reset --hard "origin/$UPSTREAM_BRANCH"
-  git -C "$UPSTREAM_DIR" clean -fdx
-fi
+if [ "${SKIP_GIT_SYNC:-0}" != "1" ]; then
+  echo "==> [1/5] Syncing upstream FoldCraftLauncher ($UPSTREAM_BRANCH)..."
+  if [ ! -d "$UPSTREAM_DIR/.git" ]; then
+    mkdir -p "$(dirname "$UPSTREAM_DIR")"
+    git clone --depth 1 --branch "$UPSTREAM_BRANCH" "$UPSTREAM_REPO" "$UPSTREAM_DIR"
+  else
+    git -C "$UPSTREAM_DIR" fetch origin "$UPSTREAM_BRANCH" --depth 1
+    git -C "$UPSTREAM_DIR" reset --hard "origin/$UPSTREAM_BRANCH"
+    git -C "$UPSTREAM_DIR" clean -fdx
+  fi
 
-if [ -n "${UPSTREAM_COMMIT:-}" ]; then
-  git -C "$UPSTREAM_DIR" fetch origin "$UPSTREAM_COMMIT" --depth 1
-  git -C "$UPSTREAM_DIR" checkout --force "$UPSTREAM_COMMIT"
+  if [ -n "${UPSTREAM_COMMIT:-}" ]; then
+    git -C "$UPSTREAM_DIR" fetch origin "$UPSTREAM_COMMIT" --depth 1
+    git -C "$UPSTREAM_DIR" checkout --force "$UPSTREAM_COMMIT"
+  fi
+else
+  echo "==> [1/5] Skipping git fetch (SKIP_GIT_SYNC=1)"
 fi
 
 echo "==> [2/5] Applying patches from $PATCH_DIR..."
@@ -37,26 +41,30 @@ else
   done
 fi
 
-echo "==> [3/5] Locating com.tungsten.fclcore source tree..."
+echo "==> [3/5] Locating full upstream FCL source tree..."
 if [ -d "$UPSTREAM_DIR/FCL/src/main/java/com/tungsten/fclcore" ]; then
   JAVA_ROOT="$UPSTREAM_DIR/FCL/src/main/java"
-elif [ -d "$UPSTREAM_DIR/FCLCore/src/main/java/com/tungsten/fclcore" ]; then
-  JAVA_ROOT="$UPSTREAM_DIR/FCLCore/src/main/java"
 else
-  echo "ERROR: Could not locate com/tungsten/fclcore in upstream repository." >&2
+  echo "ERROR: Could not locate FCL/src/main/java in upstream repository." >&2
   exit 1
 fi
-echo "    Found core sources at: $JAVA_ROOT/com/tungsten/fclcore"
+echo "    Found full FCL sources at: $JAVA_ROOT"
 
-echo "==> [4/5] Extracting pure-Java/Kotlin fclcore + hmcl util + ZipFileSystem..."
+echo "==> [4/5] Extracting FULL upstream FCL (fclcore, fcllibrary, fclauncher, fcl, mio, hmcl, ZipFileSystem)..."
 rm -rf "$EXTRACT_DIR"
 mkdir -p "$EXTRACT_DIR/com/tungsten"
-cp -R "$JAVA_ROOT/com/tungsten/fclcore" "$EXTRACT_DIR/com/tungsten/fclcore"
+for pkg in fclcore fcllibrary fclauncher fcl; do
+  if [ -d "$JAVA_ROOT/com/tungsten/$pkg" ]; then
+    cp -R "$JAVA_ROOT/com/tungsten/$pkg" "$EXTRACT_DIR/com/tungsten/$pkg"
+  fi
+done
 
-if [ -d "$JAVA_ROOT/org/jackhuang/hmcl" ]; then
-  mkdir -p "$EXTRACT_DIR/org/jackhuang"
-  cp -R "$JAVA_ROOT/org/jackhuang/hmcl" "$EXTRACT_DIR/org/jackhuang/hmcl"
-fi
+for extra in com/mio org/jackhuang/hmcl org/lwjgl/glfw com/oracle/dalvik; do
+  if [ -d "$JAVA_ROOT/$extra" ]; then
+    mkdir -p "$EXTRACT_DIR/$(dirname "$extra")"
+    cp -R "$JAVA_ROOT/$extra" "$EXTRACT_DIR/$extra"
+  fi
+done
 
 if [ -d "$UPSTREAM_DIR/ZipFileSystem/src/main/java/com/sun/nio/zipfs" ]; then
   mkdir -p "$EXTRACT_DIR/com/sun/nio"
@@ -66,19 +74,25 @@ fi
 if [ -f "$ROOT_DIR/scripts/exclude_android_files.txt" ]; then
   while IFS= read -r relpath; do
     [[ -z "$relpath" || "$relpath" =~ ^# ]] && continue
-    target="$EXTRACT_DIR/com/tungsten/fclcore/$relpath"
+    target="$EXTRACT_DIR/$relpath"
     if [ -e "$target" ]; then
-      echo "    Excluding Android-coupled file: $relpath"
+      echo "    Excluding file: $relpath"
       rm -rf "$target"
+    fi
+    # Backwards-compat for old fclcore-relative entries
+    target_core="$EXTRACT_DIR/com/tungsten/fclcore/$relpath"
+    if [ -e "$target_core" ]; then
+      echo "    Excluding fclcore file: $relpath"
+      rm -rf "$target_core"
     fi
   done < "$ROOT_DIR/scripts/exclude_android_files.txt"
 fi
 
-echo "==> [5/5] Extracting upstream FCL Android UI resources (layout, drawable, values)..."
+echo "==> [5/5] Extracting ALL upstream FCL Android UI resources & generating R/BuildConfig/ViewBinding..."
 rm -rf "$RES_OUT_DIR"
 mkdir -p "$RES_OUT_DIR"
 UPSTREAM_RES="$UPSTREAM_DIR/FCL/src/main/res"
-for sub in layout drawable values values-zh values-zh-rCN values-zh-rHK values-zh-rTW values-night; do
+for sub in layout drawable anim mipmap mipmap-anydpi-v26 mipmap-hdpi mipmap-mdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi raw xml xml-v33 values values-zh values-zh-rCN values-zh-rHK values-zh-rTW values-night values-v31; do
   if [ -d "$UPSTREAM_RES/$sub" ]; then
     cp -R "$UPSTREAM_RES/$sub" "$RES_OUT_DIR/$sub"
   fi

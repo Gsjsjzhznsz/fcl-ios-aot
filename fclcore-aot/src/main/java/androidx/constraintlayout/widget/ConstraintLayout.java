@@ -35,7 +35,7 @@ public class ConstraintLayout extends ViewGroup {
         // Pass 1: measure children with known / wrap_content sizes first
         for (View c : children) {
             if (c.getVisibility() == GONE) continue;
-            LayoutParams lp = c.getLayoutParams();
+            android.view.ViewGroup.LayoutParams lp = c.getLayoutParams();
             int cwSpec = computeChildSpec(lp.width, lp.widthPercent, innerW - lp.marginLeft - lp.marginRight);
             int chSpec = computeChildSpec(lp.height, lp.heightPercent, innerH - lp.marginTop - lp.marginBottom);
             c.measure(cwSpec, chSpec);
@@ -54,7 +54,7 @@ public class ConstraintLayout extends ViewGroup {
         for (int i = 0; i < children.size(); i++) {
             View c = children.get(i);
             if (c.getVisibility() == GONE) continue;
-            LayoutParams lp = c.getLayoutParams();
+            android.view.ViewGroup.LayoutParams lp = c.getLayoutParams();
             boolean remeasure = false;
             int cwSpec = MeasureSpec.makeMeasureSpec(c.getMeasuredWidth(), MeasureSpec.EXACTLY);
             int chSpec = MeasureSpec.makeMeasureSpec(c.getMeasuredHeight(), MeasureSpec.EXACTLY);
@@ -112,7 +112,7 @@ public class ConstraintLayout extends ViewGroup {
         return MeasureSpec.makeMeasureSpec(Math.max(0, lpDim), MeasureSpec.EXACTLY);
     }
 
-    private int resolveLeftEdge(LayoutParams lp, int[][] rects, Map<String, Integer> idxById) {
+    private int resolveLeftEdge(android.view.ViewGroup.LayoutParams lp, int[][] rects, Map<String, Integer> idxById) {
         if ("parent".equals(lp.startToStartOf)) return 0;
         if (lp.startToStartOf != null && idxById.containsKey(lp.startToStartOf)) {
             return rects[idxById.get(lp.startToStartOf)][0];
@@ -124,7 +124,7 @@ public class ConstraintLayout extends ViewGroup {
         return 0;
     }
 
-    private int resolveRightEdge(LayoutParams lp, int[][] rects, Map<String, Integer> idxById, int innerW) {
+    private int resolveRightEdge(android.view.ViewGroup.LayoutParams lp, int[][] rects, Map<String, Integer> idxById, int innerW) {
         if ("parent".equals(lp.endToEndOf)) return innerW;
         if (lp.endToEndOf != null && idxById.containsKey(lp.endToEndOf)) {
             return rects[idxById.get(lp.endToEndOf)][2];
@@ -136,7 +136,7 @@ public class ConstraintLayout extends ViewGroup {
         return innerW;
     }
 
-    private int resolveTopEdge(LayoutParams lp, int[][] rects, Map<String, Integer> idxById) {
+    private int resolveTopEdge(android.view.ViewGroup.LayoutParams lp, int[][] rects, Map<String, Integer> idxById) {
         if ("parent".equals(lp.topToTopOf)) return 0;
         if (lp.topToTopOf != null && idxById.containsKey(lp.topToTopOf)) {
             return rects[idxById.get(lp.topToTopOf)][1];
@@ -148,7 +148,7 @@ public class ConstraintLayout extends ViewGroup {
         return 0;
     }
 
-    private int resolveBottomEdge(LayoutParams lp, int[][] rects, Map<String, Integer> idxById, int innerH) {
+    private int resolveBottomEdge(android.view.ViewGroup.LayoutParams lp, int[][] rects, Map<String, Integer> idxById, int innerH) {
         if ("parent".equals(lp.bottomToBottomOf)) return innerH;
         if (lp.bottomToBottomOf != null && idxById.containsKey(lp.bottomToBottomOf)) {
             return rects[idxById.get(lp.bottomToBottomOf)][3];
@@ -166,7 +166,7 @@ public class ConstraintLayout extends ViewGroup {
         for (int i = 0; i < children.size(); i++) {
             View c = children.get(i);
             if (c.getVisibility() == GONE) continue;
-            LayoutParams lp = c.getLayoutParams();
+            android.view.ViewGroup.LayoutParams lp = c.getLayoutParams();
             maxR = Math.max(maxR, rects[i][2] + lp.marginRight);
             maxB = Math.max(maxB, rects[i][3] + lp.marginBottom);
         }
@@ -249,7 +249,7 @@ public class ConstraintLayout extends ViewGroup {
                     r[i][0] = r[i][1] = r[i][2] = r[i][3] = 0;
                     continue;
                 }
-                LayoutParams lp = c.getLayoutParams();
+                android.view.ViewGroup.LayoutParams lp = c.getLayoutParams();
                 int cw = c.getMeasuredWidth();
                 int ch = c.getMeasuredHeight();
 
@@ -342,4 +342,21 @@ public class ConstraintLayout extends ViewGroup {
         }
         return r;
     }
+
+
+    public static class LayoutParams extends ViewGroup.MarginLayoutParams {
+        public static final int PARENT_ID = 0;
+        public static final int UNSET = -1;
+        public int leftToLeft = UNSET, leftToRight = UNSET, rightToLeft = UNSET, rightToRight = UNSET;
+        public int topToTop = UNSET, topToBottom = UNSET, bottomToTop = UNSET, bottomToBottom = UNSET;
+        public int startToStart = UNSET, startToEnd = UNSET, endToStart = UNSET, endToEnd = UNSET;
+        public float horizontalBias = 0.5f, verticalBias = 0.5f;
+        public float matchConstraintPercentWidth = 1f, matchConstraintPercentHeight = 1f;
+        public String dimensionRatio;
+        public LayoutParams(int w, int h) { super(w, h); }
+        public LayoutParams(ViewGroup.LayoutParams p) { super(p); }
+    }
+    public ConstraintLayout(Context context, android.util.AttributeSet attrs) { super(context, attrs); }
+    public ConstraintLayout(Context context, android.util.AttributeSet attrs, int defStyleAttr) { super(context, attrs, defStyleAttr); }
+
 }

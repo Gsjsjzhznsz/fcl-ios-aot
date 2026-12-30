@@ -24,4 +24,36 @@ public class Resources {
         if (name == null) return 0xFF000000;
         return LayoutInflater.resolveColor("@color/" + name, 0xFF000000);
     }
+
+
+    public static class Theme {
+        public boolean resolveAttribute(int resid, android.util.TypedValue outValue, boolean resolveRefs) { return false; }
+        public TypedArray obtainStyledAttributes(int[] attrs) { return new TypedArray(); }
+        public TypedArray obtainStyledAttributes(android.util.AttributeSet set, int[] attrs, int defStyleAttr, int defStyleRes) { return new TypedArray(); }
+    }
+    private final android.util.DisplayMetrics displayMetrics = new android.util.DisplayMetrics();
+    private final Configuration configuration = new Configuration();
+
+    public android.util.DisplayMetrics getDisplayMetrics() { return displayMetrics; }
+    public Configuration getConfiguration() { return configuration; }
+    public Theme newTheme() { return new Theme(); }
+    
+    public int getColor(int id, Theme theme) { return getColor(id); }
+    public android.graphics.drawable.Drawable getDrawable(int id) { return new android.graphics.drawable.ColorDrawable(0); }
+    public android.graphics.drawable.Drawable getDrawable(int id, Theme theme) { return getDrawable(id); }
+    public String[] getStringArray(int id) { return new String[0]; }
+    public int[] getIntArray(int id) { return new int[0]; }
+    public float getDimension(int id) { return 0f; }
+    public int getDimensionPixelSize(int id) { return 0; }
+    public boolean getBoolean(int id) { return false; }
+    public int getInteger(int id) { return 0; }
+    public java.io.InputStream openRawResource(int id) { return new java.io.ByteArrayInputStream(new byte[0]); }
+    public int getIdentifier(String name, String defType, String defPackage) { return 0; }
+    public void updateConfiguration(Configuration config, android.util.DisplayMetrics metrics) {}
+    public static Resources getSystem() { return new Resources(); }
+
+
+
+    public String getResourceEntryName(int resid) { return String.valueOf(resid); }
+
 }

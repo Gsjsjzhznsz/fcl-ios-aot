@@ -10,7 +10,22 @@ public class Handler {
     public Handler() {}
     public Handler(Looper looper) {}
     public boolean post(Runnable r) {
-        EXEC.execute(r);
+        EXEC.execute(() -> { try { r.run(); } catch (Throwable t) { t.printStackTrace(); } });
         return true;
     }
+
+
+    public void removeCallbacks(Runnable r) {}
+    public void removeCallbacksAndMessages(Object token) {}
+    public boolean sendEmptyMessage(int what) { return true; }
+    public boolean sendEmptyMessageDelayed(int what, long delay) { return true; }
+    public void removeMessages(int what) {}
+
+
+
+    public boolean postDelayed(Runnable r, long delayMillis) {
+        if (r != null) post(r);
+        return true;
+    }
+
 }

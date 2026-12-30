@@ -147,193 +147,132 @@ public final class LayoutInflater {
         }
     }
 
+    private static View instantiateByTag(Context context, String tag, Element el) {
+        String className = tag;
+        if (!tag.contains(".")) {
+            if ("View".equals(tag) || "SurfaceView".equals(tag) || "TextureView".equals(tag) || "ViewStub".equals(tag)) {
+                className = "android.view." + tag;
+            } else if ("WebView".equals(tag)) {
+                className = "android.webkit.WebView";
+            } else {
+                className = "android.widget." + tag;
+            }
+        }
+        try {
+            Class<?> cls = Class.forName(className);
+            if (View.class.isAssignableFrom(cls)) {
+                try {
+                    return (View) cls.getConstructor(Context.class, android.util.AttributeSet.class).newInstance(context, null);
+                } catch (NoSuchMethodException ignored) {
+                    return (View) cls.getConstructor(Context.class).newInstance(context);
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
     private static View buildElement(Context context, Element el) {
         String tag = el.getTagName();
-        String shortTag = tag.contains(".") ? tag.substring(tag.lastIndexOf('.') + 1) : tag;
-        View view;
+        if ("include".equals(tag)) {
+            String layoutAttr = el.getAttribute("layout");
+            View included = null;
+            if (layoutAttr != null && layoutAttr.startsWith("@layout/")) {
+                included = inflate(context, layoutAttr.substring("@layout/".length()));
+            }
+            if (included == null) included = new ConstraintLayout(context);
+            String incId = el.getAttribute("android:id");
+            if (incId != null && !incId.isEmpty()) included.setStringId(stripId(incId));
+            return included;
+        }
+        if ("merge".equals(tag)) {
+            ConstraintLayout cl = new ConstraintLayout(context);
+            NodeList children = el.getChildNodes();
+            for (int i = 0; i < children.getLength(); i++) {
+                Node n = children.item(i);
+                if (n instanceof Element) {
+                    View child = buildElement(context, (Element) n);
+                    cl.addView(child);
+                }
+            }
+            return cl;
+        }
 
-        switch (shortTag) {
-            case "CoordinatorLayout":
-                view = new CoordinatorLayout(context);
-                break;
-            case "ConstraintLayout":
-            case "FCLConstraintLayout":
-            case "FCLUILayout":
-            case "ViewPager2":
-            case "FrameLayout":
-            case "RelativeLayout":
-            case "SkinViewer":
-                view = new ConstraintLayout(context);
-                break;
-            case "ScrollView":
-            case "NestedScrollView":
+        String shortTag = tag.contains(".") ? tag.substring(tag.lastIndexOf('.') + 1) : tag;
+        View view = instantiateByTag(context, tag, el);
+        if (view == null) {
+            if ("ScrollView".equals(shortTag) || "NestedScrollView".equals(shortTag)) {
                 view = new ScrollView(context, false);
-                break;
-            case "RecyclerView":
-                view = new androidx.recyclerview.widget.RecyclerView(context);
-                break;
-            case "ListView":
-                view = new ScrollView(context, true);
-                break;
-            case "FCLTabLayout":
-            case "TabLayout":
-                view = new TabLayout(context);
-                break;
-            case "LinearLayout":
-            case "LinearLayoutCompat":
-            case "FCLLinearLayout":
-            case "FCLAppBarLayout": {
-                LinearLayout ll = new LinearLayout(context);
-                String orient = el.getAttribute("android:orientation");
-                ll.setOrientation("horizontal".equals(orient) ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-                view = ll;
-                break;
-            }
-            case "FCLSwitch":
-            case "SwitchCompat":
-            case "Switch": {
-                SwitchView sw = new SwitchView(context, SwitchView.MODE_SWITCH);
-                sw.setText(resolveString(el.getAttribute("android:text")));
-                view = sw;
-                break;
-            }
-            case "FCLCheckBox":
-            case "CheckBox": {
-                SwitchView cb = new SwitchView(context, SwitchView.MODE_CHECKBOX);
-                cb.setText(resolveString(el.getAttribute("android:text")));
-                cb.setChecked("true".equals(el.getAttribute("android:checked")));
-                view = cb;
-                break;
-            }
-            case "FCLRadioButton":
-            case "RadioButton": {
-                SwitchView rb = new SwitchView(context, SwitchView.MODE_RADIO);
-                rb.setText(resolveString(el.getAttribute("android:text")));
-                rb.setChecked("true".equals(el.getAttribute("android:checked")));
-                view = rb;
-                break;
-            }
-            case "FCLEditText":
-            case "EditText": {
-                TextView et = new TextView(context);
-                String txt = resolveString(el.getAttribute("android:text"));
-                String hint = resolveString(el.getAttribute("android:hint"));
-                if (!txt.isEmpty()) {
-                    et.setText(txt);
-                    et.setTextColor(0xFF1A1A1A);
-                } else {
-                    et.setText(hint.isEmpty() ? "搜索..." : hint);
-                    et.setTextColor(0xFF7A8599);
-                }
-                et.setTextSize(13f);
-                et.setSingleLine(true);
-                et.setBackgroundColor(0xF2FFFFFF);
-                et.setBackgroundCornerRadius(7f);
-                et.setBorder(0x38000000, 1f);
-                et.setPadding(10, 7, 10, 7);
-                view = et;
-                break;
-            }
-            case "FCLSpinner":
-            case "AppCompatSpinner":
-            case "Spinner": {
-                TextView sp = new TextView(context);
-                sp.setText("▾");
-                sp.setTextSize(13f);
-                sp.setTextColor(0xFF222222);
-                sp.setBackgroundColor(0xF2FFFFFF);
-                sp.setBackgroundCornerRadius(6f);
-                sp.setBorder(0x33000000, 1f);
-                sp.setPadding(10, 6, 10, 6);
-                sp.setClickable(true);
-                view = sp;
-                break;
-            }
-            case "FCLProgressBar":
-            case "ProgressBar":
-            case "WaveProgressView":
-            case "VideoView": {
-                View pb = new View(context);
-                pb.setVisibility(View.GONE);
-                view = pb;
-                break;
-            }
-            case "View":
-            case "FCLView":
-            case "Space": {
+            } else if ("LinearLayout".equals(shortTag) || "LinearLayoutCompat".equals(shortTag)) {
+                view = new LinearLayout(context);
+            } else if ("View".equals(shortTag) || "Space".equals(shortTag)) {
                 view = new View(context);
-                break;
-            }
-            case "FCLTextView":
-            case "TextView":
-            case "FCLDynamicIsland":
-            case "FCLButton":
-            case "Button": {
-                TextView tv = new TextView(context);
-                tv.setText(resolveString(el.getAttribute("android:text")));
-                float ts = parseDimen(el.getAttribute("android:textSize"), 14f);
-                tv.setTextSize(ts);
-                tv.setBold(el.getAttribute("android:textStyle").contains("bold"));
-                tv.setSingleLine("true".equals(el.getAttribute("android:singleLine")));
-                String grav = el.getAttribute("android:gravity");
-                if (grav.contains("end") || grav.contains("right")) {
-                    tv.setTextAlign(Canvas.ALIGN_RIGHT);
-                } else if (grav.contains("center")) {
-                    tv.setTextAlign(Canvas.ALIGN_CENTER);
-                }
-                String tc = el.getAttribute("android:textColor");
-                if (tc != null && !tc.isEmpty() && !tc.startsWith("?")) {
-                    tv.setTextColor(resolveColor(tc, 0xFF1A1A1A));
-                }
-                if ("FCLDynamicIsland".equals(shortTag)) {
-                    tv.setBackgroundColor(0xEB7797CF);
-                    tv.setBackgroundCornerRadius(14f);
-                    tv.setTextColor(0xFFFFFFFF);
-                    tv.setPadding(16, 6, 16, 6);
-                    tv.setText("Fold Craft Launcher");
-                } else if ("FCLButton".equals(shortTag) || "Button".equals(shortTag)) {
-                    tv.setBackgroundColor(0xEB7797CF);
-                    tv.setBackgroundCornerRadius(8f);
-                    tv.setTextColor(0xFFFFFFFF);
-                    tv.setTextAlign(Canvas.ALIGN_CENTER);
-                    tv.setPadding(14, 7, 14, 7);
-                    tv.setClickable(true);
-                }
-                view = tv;
-                break;
-            }
-            case "FCLMenuView":
-            case "FCLImageView":
-            case "AppCompatImageView":
-            case "ImageView":
-            case "FCLImageButton":
-            case "ImageButton": {
-                ImageView iv = new ImageView(context);
-                String src = el.getAttribute("android:src");
-                String appSrc = el.getAttribute("app:srcCompat");
-                String bg = el.getAttribute("android:background");
-                if (src != null && src.startsWith("@drawable/")) {
-                    iv.setImageDrawableName(src.substring("@drawable/".length()));
-                } else if (appSrc != null && appSrc.startsWith("@drawable/")) {
-                    iv.setImageDrawableName(appSrc.substring("@drawable/".length()));
-                } else if (bg != null && bg.startsWith("@drawable/ic_")) {
-                    iv.setImageDrawableName(bg.substring("@drawable/".length()));
-                }
-                if ("FCLMenuView".equals(shortTag)) {
-                    iv.setPadding(9, 9, 9, 9);
-                    iv.setImageTintColor(0xFF1A1A1A);
-                    iv.setBackgroundCornerRadius(8f);
-                    iv.setClickable(true);
-                } else if ("FCLImageButton".equals(shortTag) || "ImageButton".equals(shortTag)) {
-                    iv.setImageTintColor(0xFF2B2B2B);
-                    iv.setClickable(true);
-                }
-                view = iv;
-                break;
-            }
-            default:
+            } else {
                 view = new ConstraintLayout(context);
-                break;
+            }
+        }
+
+        // Apply common XML attributes to the REAL instantiated View
+        if (view instanceof LinearLayout) {
+            String orient = el.getAttribute("android:orientation");
+            ((LinearLayout) view).setOrientation("horizontal".equals(orient) ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        }
+        if (view instanceof android.widget.CompoundButton) {
+            android.widget.CompoundButton cb = (android.widget.CompoundButton) view;
+            String txt = resolveString(el.getAttribute("android:text"));
+            if (!txt.isEmpty()) cb.setText(txt);
+            if ("true".equals(el.getAttribute("android:checked"))) cb.setChecked(true);
+        } else if (view instanceof TextView) {
+            TextView tv = (TextView) view;
+            String txt = resolveString(el.getAttribute("android:text"));
+            if (!txt.isEmpty()) tv.setText(txt);
+            String hint = resolveString(el.getAttribute("android:hint"));
+            if (txt.isEmpty() && !hint.isEmpty() && view instanceof android.widget.EditText) {
+                ((android.widget.EditText) view).setHint(hint);
+            }
+            float ts = parseDimen(el.getAttribute("android:textSize"), 14f);
+            if (!el.getAttribute("android:textSize").isEmpty()) tv.setTextSize(ts);
+            if (el.getAttribute("android:textStyle").contains("bold")) tv.setBold(true);
+            if ("true".equals(el.getAttribute("android:singleLine"))) tv.setSingleLine(true);
+            String grav = el.getAttribute("android:gravity");
+            if (grav.contains("end") || grav.contains("right")) {
+                tv.setTextAlign(Canvas.ALIGN_RIGHT);
+            } else if (grav.contains("center")) {
+                tv.setTextAlign(Canvas.ALIGN_CENTER);
+            }
+            String tc = el.getAttribute("android:textColor");
+            if (tc != null && !tc.isEmpty() && !tc.startsWith("?")) {
+                tv.setTextColor(resolveColor(tc, 0xFF1A1A1A));
+            }
+            if ("FCLDynamicIsland".equals(shortTag)) {
+                tv.setBackgroundColor(0xEB7797CF);
+                tv.setBackgroundCornerRadius(14f);
+                tv.setTextColor(0xFFFFFFFF);
+                tv.setPadding(16, 6, 16, 6);
+            } else if ("FCLButton".equals(shortTag) || "Button".equals(shortTag) || "MaterialButton".equals(shortTag)) {
+                tv.setBackgroundCornerRadius(8f);
+                tv.setTextAlign(Canvas.ALIGN_CENTER);
+                tv.setClickable(true);
+            }
+        }
+        if (view instanceof ImageView) {
+            ImageView iv = (ImageView) view;
+            String src = el.getAttribute("android:src");
+            String appSrc = el.getAttribute("app:srcCompat");
+            String bg = el.getAttribute("android:background");
+            if (src != null && src.startsWith("@drawable/")) {
+                iv.setImageDrawableName(src.substring("@drawable/".length()));
+            } else if (appSrc != null && appSrc.startsWith("@drawable/")) {
+                iv.setImageDrawableName(appSrc.substring("@drawable/".length()));
+            } else if (bg != null && bg.startsWith("@drawable/ic_")) {
+                iv.setImageDrawableName(bg.substring("@drawable/".length()));
+            }
+            if ("FCLMenuView".equals(shortTag)) {
+                iv.setPadding(9, 9, 9, 9);
+                iv.setBackgroundCornerRadius(8f);
+                iv.setClickable(true);
+            } else if ("FCLImageButton".equals(shortTag) || "ImageButton".equals(shortTag)) {
+                iv.setClickable(true);
+            }
         }
 
         // ID

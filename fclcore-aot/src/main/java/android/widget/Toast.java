@@ -30,4 +30,8 @@ public class Toast {
     public void show() {
         if (globalSink != null) globalSink.accept(text);
     }
+
+
+    public void cancel() {}
+
 }

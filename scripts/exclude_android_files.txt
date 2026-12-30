@@ -6,6 +6,3 @@ mod/ModCacheDatabase.kt
 mod/ModCacheEntity.kt
 mod/RemoteModCache.kt
 # Android-specific process launch / World bitmap glue (to be wired to InProcessJVM.m next)
-launch/CacioJavaArgs.java
-launch/DefaultLauncher.java
-game/World.java

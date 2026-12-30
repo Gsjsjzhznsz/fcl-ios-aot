@@ -29,14 +29,27 @@ public class Context {
     public Resources getResources() { return resources; }
     public ContentResolver getContentResolver() { return resolver; }
 
+    public static File getIosDataRoot() {
+        String prop = System.getProperty("fcl.ios.data_dir");
+        if (prop != null && !prop.isEmpty()) {
+            File d = new File(prop);
+            if (!d.exists()) d.mkdirs();
+            return d;
+        }
+        String home = System.getProperty("user.home", "/tmp");
+        File docs = new File(home, "Documents/FCL");
+        if (!docs.exists()) docs.mkdirs();
+        return docs;
+    }
+
     public File getFilesDir() {
-        File d = new File(FCLPath.FILES_DIR);
+        File d = new File(getIosDataRoot(), "files");
         if (!d.exists()) d.mkdirs();
         return d;
     }
 
     public File getCacheDir() {
-        File d = new File(FCLPath.CACHE_DIR);
+        File d = new File(getIosDataRoot(), "cache");
         if (!d.exists()) d.mkdirs();
         return d;
     }
@@ -120,4 +133,75 @@ public class Context {
             };
         }
     }
+
+
+    public static final String CLIPBOARD_SERVICE = "clipboard";
+    public static final String WINDOW_SERVICE = "window";
+    public static final String INPUT_METHOD_SERVICE = "input_method";
+    public static final String DISPLAY_SERVICE = "display";
+    public static final String SENSOR_SERVICE = "sensor";
+    public static final String AUDIO_SERVICE = "audio";
+    public static final String VIBRATOR_SERVICE = "vibrator";
+    public static final String VIBRATOR_MANAGER_SERVICE = "vibrator_manager";
+    public static final String CONNECTIVITY_SERVICE = "connectivity";
+    public static final String WIFI_SERVICE = "wifi";
+    public static final String NOTIFICATION_SERVICE = "notification";
+    public static final String POWER_SERVICE = "power";
+    public static final String INPUT_SERVICE = "input";
+    public static final String USB_SERVICE = "usb";
+    public static final String BLUETOOTH_SERVICE = "bluetooth";
+    public static final String LAYOUT_INFLATER_SERVICE = "layout_inflater";
+
+    private final android.content.pm.PackageManager pm = new android.content.pm.PackageManager();
+    private final android.content.pm.ApplicationInfo appInfo = new android.content.pm.ApplicationInfo();
+    private final android.content.res.AssetManager assetManager = new android.content.res.AssetManager();
+
+    public String getPackageName() { return "com.tungsten.fcl"; }
+    public android.content.pm.PackageManager getPackageManager() { return pm; }
+    public android.content.pm.ApplicationInfo getApplicationInfo() { return appInfo; }
+    public android.content.res.AssetManager getAssets() { return assetManager; }
+    public android.content.res.Resources.Theme getTheme() { return getResources().newTheme(); }
+    public android.content.res.TypedArray obtainStyledAttributes(int[] attrs) { return new android.content.res.TypedArray(); }
+    public android.content.res.TypedArray obtainStyledAttributes(android.util.AttributeSet set, int[] attrs) { return new android.content.res.TypedArray(); }
+    public android.content.res.TypedArray obtainStyledAttributes(android.util.AttributeSet set, int[] attrs, int defStyleAttr, int defStyleRes) { return new android.content.res.TypedArray(); }
+    public void startActivity(Intent intent) {}
+    public void sendBroadcast(Intent intent) {}
+    public Intent registerReceiver(BroadcastReceiver r, IntentFilter f) { return null; }
+    public Intent registerReceiver(BroadcastReceiver r, IntentFilter f, int flags) { return null; }
+    public void unregisterReceiver(BroadcastReceiver r) {}
+    public ComponentName startService(Intent service) { return null; }
+    public boolean stopService(Intent service) { return true; }
+    public File getExternalCacheDir() { return getCacheDir(); }
+    public File getDir(String name, int mode) { File d = new File(getFilesDir(), name); d.mkdirs(); return d; }
+    public File getDatabasePath(String name) { return new File(getFilesDir(), name); }
+    public int getColor(int id) { return getResources().getColor(id); }
+    public android.graphics.drawable.Drawable getDrawable(int id) { return getResources().getDrawable(id); }
+    public android.content.res.ColorStateList getColorStateList(int id) { return android.content.res.ColorStateList.valueOf(getColor(id)); }
+    public Context createConfigurationContext(android.content.res.Configuration overrideConfig) { return this; }
+    public int checkSelfPermission(String permission) { return 0; }
+
+
+
+    @SuppressWarnings("unchecked")
+    public <T> T getSystemService(Class<T> serviceClass) {
+        if (serviceClass == android.net.ConnectivityManager.class) return (T) new android.net.ConnectivityManager();
+        if (serviceClass == android.view.inputmethod.InputMethodManager.class) return (T) new android.view.inputmethod.InputMethodManager();
+        if (serviceClass == android.content.ClipboardManager.class) return (T) new android.content.ClipboardManager();
+        if (serviceClass == android.app.NotificationManager.class) return (T) new android.app.NotificationManager();
+        if (serviceClass == android.os.Vibrator.class) return (T) new android.os.Vibrator();
+        if (serviceClass == android.os.VibratorManager.class) return (T) new android.os.VibratorManager();
+        if (serviceClass == android.os.PowerManager.class) return (T) new android.os.PowerManager();
+        return null;
+    }
+
+
+
+    public ComponentName startForegroundService(Intent service) { return null; }
+
+
+
+    public android.content.res.TypedArray obtainStyledAttributes(int resid, int[] attrs) {
+        return new android.content.res.TypedArray();
+    }
+
 }

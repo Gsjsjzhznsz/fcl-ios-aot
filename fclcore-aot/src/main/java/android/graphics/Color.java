@@ -26,4 +26,19 @@ public class Color {
         if (hex.length() == 8) return (int) v;
         return BLACK;
     }
+
+
+    public static void colorToHSV(int color, float[] hsv) {
+        if (hsv != null && hsv.length >= 3) { hsv[0] = 0f; hsv[1] = 0f; hsv[2] = 0.5f; }
+    }
+    public static int HSVToColor(float[] hsv) { return 0xFF808080; }
+    public static int HSVToColor(int alpha, float[] hsv) { return (alpha << 24) | 0x808080; }
+
+
+
+    public static final int YELLOW = 0xFFFFFF00;
+    public static void RGBToHSV(int red, int green, int blue, float[] hsv) {
+        if (hsv != null && hsv.length >= 3) { hsv[0] = 0f; hsv[1] = 0f; hsv[2] = Math.max(red, Math.max(green, blue)) / 255f; }
+    }
+
 }

@@ -32,7 +32,7 @@ public class LinearLayout extends ViewGroup {
             float totalWeight = 0f;
             for (View c : children) {
                 if (c.getVisibility() == GONE) continue;
-                LayoutParams lp = c.getLayoutParams();
+                android.view.ViewGroup.LayoutParams lp = c.getLayoutParams();
                 if (lp.weight > 0) {
                     totalWeight += lp.weight;
                     continue;
@@ -47,7 +47,7 @@ public class LinearLayout extends ViewGroup {
                 int remH = Math.max(0, maxH - totalH);
                 for (View c : children) {
                     if (c.getVisibility() == GONE) continue;
-                    LayoutParams lp = c.getLayoutParams();
+                    android.view.ViewGroup.LayoutParams lp = c.getLayoutParams();
                     if (lp.weight <= 0) continue;
                     int allocH = (int) (remH * (lp.weight / totalWeight));
                     int cwSpec = makeChildSpec(availW - lp.marginLeft - lp.marginRight, lp.width);
@@ -64,7 +64,7 @@ public class LinearLayout extends ViewGroup {
             float totalWeight = 0f;
             for (View c : children) {
                 if (c.getVisibility() == GONE) continue;
-                LayoutParams lp = c.getLayoutParams();
+                android.view.ViewGroup.LayoutParams lp = c.getLayoutParams();
                 if (lp.weight > 0) {
                     totalWeight += lp.weight;
                     continue;
@@ -79,7 +79,7 @@ public class LinearLayout extends ViewGroup {
                 int remW = Math.max(0, maxW - totalW);
                 for (View c : children) {
                     if (c.getVisibility() == GONE) continue;
-                    LayoutParams lp = c.getLayoutParams();
+                    android.view.ViewGroup.LayoutParams lp = c.getLayoutParams();
                     if (lp.weight <= 0) continue;
                     int allocW = (int) (remW * (lp.weight / totalWeight));
                     int chSpec = makeChildSpec(availH - lp.marginTop - lp.marginBottom, lp.height);
@@ -106,7 +106,7 @@ public class LinearLayout extends ViewGroup {
             int y = paddingTop;
             for (View c : children) {
                 if (c.getVisibility() == GONE) continue;
-                LayoutParams lp = c.getLayoutParams();
+                android.view.ViewGroup.LayoutParams lp = c.getLayoutParams();
                 int cl = paddingLeft + lp.marginLeft;
                 int ct = y + lp.marginTop;
                 c.layout(cl, ct, cl + c.getMeasuredWidth(), ct + c.getMeasuredHeight());
@@ -116,7 +116,7 @@ public class LinearLayout extends ViewGroup {
             int x = paddingLeft;
             for (View c : children) {
                 if (c.getVisibility() == GONE) continue;
-                LayoutParams lp = c.getLayoutParams();
+                android.view.ViewGroup.LayoutParams lp = c.getLayoutParams();
                 int cl = x + lp.marginLeft;
                 int ct = paddingTop + Math.max(0, (h - paddingTop - paddingBottom - c.getMeasuredHeight()) / 2);
                 c.layout(cl, ct, cl + c.getMeasuredWidth(), ct + c.getMeasuredHeight());
@@ -124,4 +124,23 @@ public class LinearLayout extends ViewGroup {
             }
         }
     }
+
+
+    public static class LayoutParams extends ViewGroup.MarginLayoutParams {
+        public float weight = 0f;
+        public int gravity = -1;
+        public LayoutParams(int w, int h) { super(w, h); }
+        public LayoutParams(int w, int h, float weight) { super(w, h); this.weight = weight; super.weight = weight; }
+        public LayoutParams(ViewGroup.LayoutParams p) { super(p); }
+    }
+    public LinearLayout(Context context, android.util.AttributeSet attrs) { super(context, attrs); }
+    public LinearLayout(Context context, android.util.AttributeSet attrs, int defStyleAttr) { super(context, attrs, defStyleAttr); }
+    public void setGravity(int gravity) { this.mGravity = gravity; }
+    public void setWeightSum(float weightSum) {}
+
+
+
+    private int mGravity = 0;
+    public int getGravity() { return mGravity; }
+
 }
