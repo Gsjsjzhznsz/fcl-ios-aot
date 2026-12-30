@@ -84,5 +84,6 @@ for sub in layout drawable values values-zh values-zh-rCN values-zh-rHK values-z
   fi
 done
 echo "    Extracted FCL UI resources to: $RES_OUT_DIR"
+python3 "$ROOT_DIR/scripts/generate_r_java.py" "$RES_OUT_DIR" "$EXTRACT_DIR"
 
 echo "==> Sync & extraction complete. Upstream HEAD: $(git -C "$UPSTREAM_DIR" rev-parse --short HEAD)"

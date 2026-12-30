@@ -198,6 +198,14 @@ public class View {
         return null;
     }
 
+    @SuppressWarnings("unchecked")
+    public <T extends View> T findViewById(int targetId) {
+        if (this.id == targetId && targetId != -1) return (T) this;
+        String name = com.tungsten.fcl.RMap.idToName(targetId);
+        if (name != null) return (T) findViewByStringId(name);
+        return null;
+    }
+
     public void invalidate() {
         ViewRootImpl.requestGlobalRedraw();
     }

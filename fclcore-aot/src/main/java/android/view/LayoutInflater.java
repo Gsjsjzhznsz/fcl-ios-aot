@@ -25,6 +25,28 @@ import java.util.Map;
  * values/colors.xml, and drawable/*.xml shapes directly into Android View trees.
  */
 public final class LayoutInflater {
+    private final Context boundContext;
+
+    private LayoutInflater(Context context) {
+        this.boundContext = context;
+    }
+
+    public static LayoutInflater from(Context context) {
+        return new LayoutInflater(context);
+    }
+
+    public View inflate(int layoutResId, ViewGroup root) {
+        return inflate(layoutResId, root, root != null);
+    }
+
+    public View inflate(int layoutResId, ViewGroup root, boolean attachToRoot) {
+        String name = com.tungsten.fcl.RMap.layoutToName(layoutResId);
+        View v = (name != null) ? inflate(boundContext, name) : new ConstraintLayout(boundContext);
+        if (root != null && attachToRoot) {
+            root.addView(v);
+        }
+        return v;
+    }
     private static final Map<String, String> STRINGS = new HashMap<>();
     private static final Map<String, Integer> COLORS = new HashMap<>();
     private static final Map<String, Document> LAYOUT_CACHE = new HashMap<>();
@@ -148,6 +170,8 @@ public final class LayoutInflater {
                 view = new ScrollView(context, false);
                 break;
             case "RecyclerView":
+                view = new androidx.recyclerview.widget.RecyclerView(context);
+                break;
             case "ListView":
                 view = new ScrollView(context, true);
                 break;
