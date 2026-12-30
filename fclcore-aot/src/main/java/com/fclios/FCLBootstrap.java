@@ -12,6 +12,7 @@ import android.widget.ScrollView;
 import android.widget.SwitchView;
 import android.widget.TabLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.tungsten.fclcore.download.BMCLAPIDownloadProvider;
@@ -20,16 +21,24 @@ import com.tungsten.fclcore.download.ComponentVersionList;
 import com.tungsten.fclcore.download.DefaultCacheRepository;
 import com.tungsten.fclcore.download.DefaultDependencyManager;
 import com.tungsten.fclcore.download.DownloadProvider;
+import com.tungsten.fclcore.download.LibraryAnalyzer;
 import com.tungsten.fclcore.download.MojangDownloadProvider;
 import com.tungsten.fclcore.game.DefaultGameRepository;
 import com.tungsten.fclcore.game.GameComponentType;
 import com.tungsten.fclcore.game.Version;
 import com.tungsten.fclcore.mod.LocalModFile;
 import com.tungsten.fclcore.mod.ModManager;
+import com.tungsten.fclcore.mod.RemoteMod;
+import com.tungsten.fclcore.mod.RemoteModRepository;
+import com.tungsten.fclcore.mod.modrinth.ModrinthRemoteModRepository;
 import com.tungsten.fclauncher.utils.FCLPath;
 import java.io.File;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -41,14 +50,17 @@ import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.stream.Collectors;
 
 /**
- * Real in-process OpenJDK 17 Android UI + FCLCore runtime for Fold Craft Launcher on iOS (Zero DEX).
- * Inflates 100% upstream FCL layout XMLs and binds real FCLCore GameRepository, DownloadProvider,
- * DependencyManager, ModManager, and persistent config.
+ * Real in-process OpenJDK 17 Android UI + full FCLCore runtime for Fold Craft Launcher on iOS (Zero DEX).
+ * Inflates upstream FCL layout XMLs and connects all tabs to real FCLCore engines:
+ * DefaultGameRepository, BMCLAPI/Mojang DownloadProvider, DefaultDependencyManager,
+ * LibraryAnalyzer, ModManager, and ModrinthRemoteModRepository.
  */
 public final class FCLBootstrap {
 
@@ -64,7 +76,7 @@ public final class FCLBootstrap {
             DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneId.systemDefault());
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
-    private static final ExecutorService IO_POOL = Executors.newFixedThreadPool(3, r -> {
+    private static final ExecutorService IO_POOL = Executors.newFixedThreadPool(4, r -> {
         Thread t = new Thread(r, "FCL-Core-IO");
         t.setDaemon(true);
         return t;
@@ -93,6 +105,7 @@ public final class FCLBootstrap {
     private static boolean filterRelease = true;
     private static boolean filterSnapshot = false;
     private static boolean filterOld = false;
+    private static int versionCategoryFilter = 0; // 0=all, 1=fabric, 2=forge, 3=neoforge, 4=other
 
     private static Context appContext;
     private static View rootView;
@@ -111,10 +124,11 @@ public final class FCLBootstrap {
     public static void main(String[] args) {
         try {
             appContext = new Context();
+            Toast.setGlobalSink(FCLBootstrap::showToast);
             loadConfig();
             initFCLCore();
 
-            UIKitNativeBridge.nLog("FCLBootstrap", "Booting upstream FCL Android UI + FCLCore on OpenJDK 17, FILES_DIR=" + FCLPath.FILES_DIR);
+            UIKitNativeBridge.nLog("FCLBootstrap", "Booting upstream FCL Android UI + full FCLCore on OpenJDK 17, FILES_DIR=" + FCLPath.FILES_DIR);
 
             ViewRootImpl.beginBatch();
             try {
@@ -291,6 +305,11 @@ public final class FCLBootstrap {
         return config.offlineAccounts.get(idx);
     }
 
+    private static boolean hasActiveVersion() {
+        return gameRepository != null && config.selectedVersionId != null
+                && !config.selectedVersionId.isEmpty() && gameRepository.hasVersion(config.selectedVersionId);
+    }
+
     private static void updateAccountCard() {
         if (accountNameView != null) {
             accountNameView.setText(getActiveAccountName());
@@ -299,11 +318,9 @@ public final class FCLBootstrap {
 
     private static void updateVersionCard() {
         String[] ren = RENDERERS[config.selectedRendererIdx];
-        boolean hasVer = gameRepository != null && config.selectedVersionId != null
-                && !config.selectedVersionId.isEmpty() && gameRepository.hasVersion(config.selectedVersionId);
         if (versionIconView != null) versionIconView.setImageDrawableName("img_grass");
         if (versionNameView != null) {
-            versionNameView.setText(hasVer ? config.selectedVersionId : "未安装游戏版本（点下载）");
+            versionNameView.setText(hasActiveVersion() ? config.selectedVersionId : "未安装游戏版本（点下载）");
         }
         if (versionHintView != null) versionHintView.setText(ren[1] + " (" + ren[2] + ")");
     }
@@ -374,9 +391,9 @@ public final class FCLBootstrap {
         int localCount = gameRepository != null ? gameRepository.getVersionCount() : 0;
         setTextById(page, "announcement",
                 "Fold Craft Launcher iOS 原生运行时已就绪\n"
-                + "• 内核: OpenJDK 17.0.20 (arm64 TXM JIT) + FCLCore\n"
+                + "• 内核: OpenJDK 17.0.20 (arm64 TXM JIT) + 完整 FCLCore\n"
                 + "• 图形后端: ANGLE (OpenGL ES) / MoltenVK v1.4.2 (Vulkan)\n"
-                + "• 本地已安装版本: " + localCount + " 个（可在「下载」页直接拉取官方/BMCLAPI 版本）", -1);
+                + "• 本地已安装版本: " + localCount + " 个 | 支持游戏下载、Fabric/Forge/NeoForge 安装与 Modrinth 模组/资源包/光影下载", -1);
         setTextById(page, "date", "2026-12-31", -1);
         View hideBtn = page.findViewByStringId("hide");
         if (hideBtn != null && annContainer != null) {
@@ -424,7 +441,13 @@ public final class FCLBootstrap {
                         container.addView(sub);
                         break;
                     }
-                    case 2: addSubLayout(container, "page_manage_auto_install"); break;
+                    case 2: {
+                        View sub = LayoutInflater.inflate(appContext, "page_setting_list");
+                        sub.setLayoutParams(matchParent());
+                        populateAutoInstallers(sub);
+                        container.addView(sub);
+                        break;
+                    }
                     case 3: {
                         View sub = LayoutInflater.inflate(appContext, "page_setting_list");
                         sub.setLayoutParams(matchParent());
@@ -432,15 +455,139 @@ public final class FCLBootstrap {
                         container.addView(sub);
                         break;
                     }
-                    case 4: addSubLayout(container, "page_manage_world"); break;
-                    case 5: addSubLayout(container, "page_manage_resource_pack"); break;
-                    case 6: addSubLayout(container, "page_manage_shader_pack"); break;
+                    case 4: {
+                        View sub = LayoutInflater.inflate(appContext, "page_setting_list");
+                        sub.setLayoutParams(matchParent());
+                        populateLocalDirEntries(sub, "saves", "存档");
+                        container.addView(sub);
+                        break;
+                    }
+                    case 5: {
+                        View sub = LayoutInflater.inflate(appContext, "page_setting_list");
+                        sub.setLayoutParams(matchParent());
+                        populateLocalDirEntries(sub, "resourcepacks", "资源包");
+                        container.addView(sub);
+                        break;
+                    }
+                    case 6: {
+                        View sub = LayoutInflater.inflate(appContext, "page_setting_list");
+                        sub.setLayoutParams(matchParent());
+                        populateLocalDirEntries(sub, "shaderpacks", "光影包");
+                        container.addView(sub);
+                        break;
+                    }
                 }
             } finally {
                 ViewRootImpl.endBatch(true);
             }
         });
         tabLayout.selectTab(0, true);
+    }
+
+    private static void populateAutoInstallers(View page) {
+        View empty = page.findViewByStringId("empty_view");
+        View listView = page.findViewByStringId("setting_list");
+        if (!(listView instanceof ScrollView)) return;
+        ScrollView sv = (ScrollView) listView;
+        sv.clearListItems();
+
+        if (!hasActiveVersion()) {
+            if (empty instanceof TextView) {
+                ((TextView) empty).setText("请先在「下载」页安装 Minecraft 游戏本体，再为该版本自动安装 Fabric / Forge / NeoForge / OptiFine");
+                empty.setVisibility(View.VISIBLE);
+            }
+            return;
+        }
+        if (empty != null) empty.setVisibility(View.GONE);
+
+        Version ver = gameRepository.getVersion(config.selectedVersionId);
+        String mcVer = gameRepository.getGameVersion(ver).orElse(config.selectedVersionId);
+        LibraryAnalyzer analyzer = LibraryAnalyzer.analyze(ver, mcVer);
+
+        Object[][] loaders = {
+            {"Fabric", GameComponentType.FABRIC, "fabric"},
+            {"Forge", GameComponentType.FORGE, "forge"},
+            {"NeoForge", GameComponentType.NEO_FORGE, "neoforge"},
+            {"OptiFine", GameComponentType.OPTIFINE, "optifine"},
+            {"Quilt", GameComponentType.QUILT, "quilt"}
+        };
+        for (Object[] entry : loaders) {
+            String name = (String) entry[0];
+            GameComponentType type = (GameComponentType) entry[1];
+            String patchId = (String) entry[2];
+            String installed = analyzer.getVersion(patchId).orElse("未安装");
+            addValueSettingRow(sv,
+                    name + " (Minecraft " + mcVer + ")",
+                    installed,
+                    "点击自动拉取并安装最新兼容的 " + name + " 加载器",
+                    () -> installLoaderForActiveVersion(name, type, mcVer));
+        }
+    }
+
+    private static void installLoaderForActiveVersion(String loaderName, GameComponentType type, String mcVer) {
+        if (installingGame) {
+            showToast("已有安装任务进行中，请稍候...");
+            return;
+        }
+        installingGame = true;
+        showToast("正在查询 " + loaderName + " (" + mcVer + ") 最新版本...");
+        IO_POOL.execute(() -> {
+            try {
+                DownloadProvider dp = getDownloadProvider();
+                ComponentVersionList<?> vl = dp.getVersionList(type);
+                vl.refreshAsync(mcVer).run();
+                Collection<? extends ComponentRemoteVersion> list = vl.getVersions(mcVer);
+                if (list.isEmpty()) {
+                    showToast("未找到适配 Minecraft " + mcVer + " 的 " + loaderName);
+                    return;
+                }
+                List<ComponentRemoteVersion> sorted = new ArrayList<>(list);
+                Collections.sort(sorted);
+                ComponentRemoteVersion latest = sorted.get(0);
+                showToast("正在安装 " + loaderName + " " + latest.getSelfVersion() + "...");
+                DefaultDependencyManager dm = new DefaultDependencyManager(gameRepository, dp, cacheRepository);
+                Version base = gameRepository.getVersion(config.selectedVersionId);
+                dm.installLibraryAsync(base, latest).run();
+                gameRepository.refreshVersions();
+                showToast("安装完成: " + loaderName + " " + latest.getSelfVersion());
+            } catch (Throwable t) {
+                showToast(loaderName + " 安装失败: " + t.getMessage());
+            } finally {
+                installingGame = false;
+            }
+        });
+    }
+
+    private static void populateLocalDirEntries(View page, String subDirName, String label) {
+        View empty = page.findViewByStringId("empty_view");
+        View listView = page.findViewByStringId("setting_list");
+        if (!(listView instanceof ScrollView)) return;
+        ScrollView sv = (ScrollView) listView;
+        sv.clearListItems();
+
+        if (!hasActiveVersion()) {
+            if (empty instanceof TextView) {
+                ((TextView) empty).setText("请先安装并选择一个游戏版本");
+                empty.setVisibility(View.VISIBLE);
+            }
+            return;
+        }
+        File dir = new File(gameRepository.getRunDirectory(config.selectedVersionId), subDirName);
+        if (!dir.exists()) dir.mkdirs();
+        File[] files = dir.listFiles();
+        if (files == null || files.length == 0) {
+            if (empty instanceof TextView) {
+                ((TextView) empty).setText("当前版本暂无" + label + "（目录: " + dir.getAbsolutePath() + "）");
+                empty.setVisibility(View.VISIBLE);
+            }
+            return;
+        }
+        if (empty != null) empty.setVisibility(View.GONE);
+        for (File f : files) {
+            String sizeInfo = f.isDirectory() ? "文件夹" : ((Math.max(1, f.length() / 1024)) + " KB");
+            addValueSettingRow(sv, f.getName(), sizeInfo, "路径: " + f.getAbsolutePath(),
+                    () -> showToast(label + ": " + f.getName()));
+        }
     }
 
     private static void populateRealModList(View page) {
@@ -450,7 +597,7 @@ public final class FCLBootstrap {
         ScrollView sv = (ScrollView) listView;
         sv.clearListItems();
 
-        if (gameRepository == null || config.selectedVersionId.isEmpty() || !gameRepository.hasVersion(config.selectedVersionId)) {
+        if (!hasActiveVersion()) {
             if (empty instanceof TextView) {
                 ((TextView) empty).setText("请先在「下载」页面安装游戏版本，再管理该版本的模组");
                 empty.setVisibility(View.VISIBLE);
@@ -463,7 +610,7 @@ public final class FCLBootstrap {
             List<LocalModFile> mods = mm.getMods();
             if (mods.isEmpty()) {
                 if (empty instanceof TextView) {
-                    ((TextView) empty).setText("当前版本 mods 目录为空：" + mm.getModsDirectory());
+                    ((TextView) empty).setText("当前版本 mods 目录为空（可在「下载 -> 模组」直接在线下载）");
                     empty.setVisibility(View.VISIBLE);
                 }
                 return;
@@ -487,7 +634,7 @@ public final class FCLBootstrap {
 
     private static void populateManageVersion(View page) {
         String verLabel = config.selectedVersionId.isEmpty() ? "未选择版本" : config.selectedVersionId;
-        String[] leftItems = {"补全游戏依赖与资源", "刷新本地版本索引", "导出版本目录路径"};
+        String[] leftItems = {"补全游戏依赖与资源", "刷新本地版本索引", "查看版本目录路径"};
         String[] rightItems = {"打开渲染器插件设置", "切换游戏版本列表", "删除当前版本"};
         View left = page.findViewByStringId("left");
         View right = page.findViewByStringId("right");
@@ -528,7 +675,7 @@ public final class FCLBootstrap {
                         navigateTo("setting", true);
                     } else if (idx == 1) {
                         navigateTo("version", true);
-                    } else if (gameRepository != null && !config.selectedVersionId.isEmpty() && gameRepository.hasVersion(config.selectedVersionId)) {
+                    } else if (hasActiveVersion()) {
                         String removed = config.selectedVersionId;
                         gameRepository.removeVersionFromDisk(removed);
                         gameRepository.refreshVersions();
@@ -546,7 +693,7 @@ public final class FCLBootstrap {
     }
 
     private static void checkGameCompletion() {
-        if (gameRepository == null || config.selectedVersionId.isEmpty() || !gameRepository.hasVersion(config.selectedVersionId)) {
+        if (!hasActiveVersion()) {
             showToast("请先安装一个游戏版本");
             return;
         }
@@ -580,6 +727,26 @@ public final class FCLBootstrap {
                     sub.setLayoutParams(matchParent());
                     bindInstallVersion(sub);
                     container.addView(sub);
+                } else if (pos == 1) {
+                    View sub = LayoutInflater.inflate(appContext, "page_setting_list");
+                    sub.setLayoutParams(matchParent());
+                    loadModrinthCatalog(sub, ModrinthRemoteModRepository.MODPACKS, "整合包", "modpacks");
+                    container.addView(sub);
+                } else if (pos == 2) {
+                    View sub = LayoutInflater.inflate(appContext, "page_setting_list");
+                    sub.setLayoutParams(matchParent());
+                    loadModrinthCatalog(sub, ModrinthRemoteModRepository.MODS, "模组", "mods");
+                    container.addView(sub);
+                } else if (pos == 3) {
+                    View sub = LayoutInflater.inflate(appContext, "page_setting_list");
+                    sub.setLayoutParams(matchParent());
+                    loadModrinthCatalog(sub, ModrinthRemoteModRepository.RESOURCE_PACKS, "资源包", "resourcepacks");
+                    container.addView(sub);
+                } else if (pos == 5) {
+                    View sub = LayoutInflater.inflate(appContext, "page_setting_list");
+                    sub.setLayoutParams(matchParent());
+                    loadModrinthCatalog(sub, ModrinthRemoteModRepository.SHADER_PACKS, "光影包", "shaderpacks");
+                    container.addView(sub);
                 } else if (pos == 6) {
                     addSubLayout(container, "page_download_favorite");
                 } else {
@@ -590,6 +757,85 @@ public final class FCLBootstrap {
             }
         });
         tabLayout.selectTab(0, true);
+    }
+
+    private static void loadModrinthCatalog(View page, ModrinthRemoteModRepository repo, String label, String targetSubDir) {
+        View empty = page.findViewByStringId("empty_view");
+        if (empty instanceof TextView) {
+            ((TextView) empty).setText("正在从 Modrinth 拉取热门" + label + "...");
+            empty.setVisibility(View.VISIBLE);
+        }
+        String mcVer = hasActiveVersion()
+                ? gameRepository.getGameVersion(gameRepository.getVersion(config.selectedVersionId)).orElse("")
+                : "";
+        IO_POOL.execute(() -> {
+            try {
+                RemoteModRepository.SearchResult res = repo.search(
+                        getDownloadProvider(), mcVer, null, 0, 25, "",
+                        RemoteModRepository.SortType.POPULARITY, RemoteModRepository.SortOrder.DESC);
+                List<RemoteMod> mods = res.getResults().collect(Collectors.toList());
+                View listView = page.findViewByStringId("setting_list");
+                if (!(listView instanceof ScrollView)) return;
+                ScrollView sv = (ScrollView) listView;
+                ViewRootImpl.beginBatch();
+                try {
+                    sv.clearListItems();
+                    if (mods.isEmpty()) {
+                        if (empty instanceof TextView) {
+                            ((TextView) empty).setText("暂无匹配的" + label);
+                            empty.setVisibility(View.VISIBLE);
+                        }
+                        return;
+                    }
+                    if (empty != null) empty.setVisibility(View.GONE);
+                    for (RemoteMod m : mods) {
+                        String dl = (m.getDownloadCount() >= 10000)
+                                ? String.format("%.1f万下载", m.getDownloadCount() / 10000.0)
+                                : (m.getDownloadCount() + " 下载");
+                        String desc = (m.getDescription() != null ? m.getDescription() : "");
+                        if (desc.length() > 70) desc = desc.substring(0, 70) + "...";
+                        addValueSettingRow(sv, m.getTitle(), dl, desc,
+                                () -> downloadModrinthAsset(repo, m, targetSubDir));
+                    }
+                } finally {
+                    ViewRootImpl.endBatch(true);
+                }
+                showToast("Modrinth " + label + "已加载 (" + mods.size() + " 项)");
+            } catch (Throwable t) {
+                showToast("Modrinth 加载失败: " + t.getMessage());
+            }
+        });
+    }
+
+    private static void downloadModrinthAsset(ModrinthRemoteModRepository repo, RemoteMod mod, String targetSubDir) {
+        if (!hasActiveVersion()) {
+            showToast("请先在「下载 -> 游戏」安装一个 Minecraft 版本");
+            return;
+        }
+        showToast("正在解析并下载 " + mod.getTitle() + "...");
+        IO_POOL.execute(() -> {
+            try {
+                Optional<RemoteMod.Version> optVer = mod.getData().loadVersions(repo).findFirst();
+                if (optVer.isEmpty() || optVer.get().file() == null) {
+                    showToast("未找到可下载文件: " + mod.getTitle());
+                    return;
+                }
+                RemoteMod.File rf = optVer.get().file();
+                File dir = new File(gameRepository.getRunDirectory(config.selectedVersionId), targetSubDir);
+                if (!dir.exists()) dir.mkdirs();
+                File out = new File(dir, rf.filename());
+                HttpURLConnection conn = (HttpURLConnection) new URL(rf.url()).openConnection();
+                conn.setRequestProperty("User-Agent", "FoldCraftLauncher-iOS/1.3.5");
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(30000);
+                try (InputStream in = conn.getInputStream()) {
+                    Files.copy(in, out.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                }
+                showToast("下载完成: " + rf.filename());
+            } catch (Throwable t) {
+                showToast("下载失败: " + t.getMessage());
+            }
+        });
     }
 
     private static void bindInstallVersion(View page) {
@@ -1100,6 +1346,18 @@ public final class FCLBootstrap {
         View sub = LayoutInflater.inflate(appContext, "page_version_list");
         sub.setLayoutParams(matchParent());
 
+        View catView = sub.findViewByStringId("category");
+        if (catView instanceof TabLayout) {
+            TabLayout cat = (TabLayout) catView;
+            cat.setOnTabSelectedListener(pos -> {
+                versionCategoryFilter = pos;
+                ViewRootImpl.beginBatch();
+                populateVersionList(sub);
+                ViewRootImpl.endBatch(true);
+            });
+            cat.selectTab(versionCategoryFilter, false);
+        }
+
         View renBtn = sub.findViewByStringId("renderer");
         if (renBtn != null) {
             renBtn.setOnClickListener(v -> {
@@ -1142,21 +1400,23 @@ public final class FCLBootstrap {
         sv.clearListItems();
 
         Collection<Version> localVersions = gameRepository != null ? gameRepository.getVersions() : Collections.emptyList();
-        if (localVersions.isEmpty()) {
-            View row = LayoutInflater.inflate(appContext, "item_about");
-            row.setBackgroundColor(0xF5FFFFFF);
-            row.setBackgroundCornerRadius(8f);
-            row.setPadding(12, 14, 12, 14);
-            setTextById(row, "title", "本地暂无已安装的 Minecraft 版本，点击前往「下载」页面安装", -1);
-            row.setOnClickListener(v -> navigateTo("download", true));
-            sv.addListItem(row);
-            return;
-        }
-
+        int shown = 0;
         for (Version ver : localVersions) {
             String vid = ver.getId();
-            boolean sel = vid.equals(config.selectedVersionId);
             String mcVer = gameRepository.getGameVersion(ver).orElse(vid);
+            LibraryAnalyzer la = LibraryAnalyzer.analyze(ver, mcVer);
+            if (versionCategoryFilter == 1 && !la.has("fabric")) continue;
+            if (versionCategoryFilter == 2 && !la.has("forge")) continue;
+            if (versionCategoryFilter == 3 && !la.has("neoforge")) continue;
+            if (versionCategoryFilter == 4 && (la.has("fabric") || la.has("forge") || la.has("neoforge"))) continue;
+            shown++;
+
+            boolean sel = vid.equals(config.selectedVersionId);
+            StringBuilder tagSb = new StringBuilder("MC ").append(mcVer);
+            la.getVersion("fabric").ifPresent(v -> tagSb.append(" · Fabric ").append(v));
+            la.getVersion("forge").ifPresent(v -> tagSb.append(" · Forge ").append(v));
+            la.getVersion("neoforge").ifPresent(v -> tagSb.append(" · NeoForge ").append(v));
+            la.getVersion("optifine").ifPresent(v -> tagSb.append(" · OptiFine ").append(v));
 
             View row = LayoutInflater.inflate(appContext, "item_version");
             row.setBackgroundColor(sel ? 0x267797CF : 0xF5FFFFFF);
@@ -1168,7 +1428,7 @@ public final class FCLBootstrap {
             if (rb instanceof SwitchView) ((SwitchView) rb).setChecked(sel);
             setImageById(row, "icon", "img_grass");
             setTextById(row, "title", vid, -1);
-            setTextById(row, "tag", "Minecraft " + mcVer, -1);
+            setTextById(row, "tag", tagSb.toString(), -1);
             setTextById(row, "subtitle", gameRepository.getVersionRoot(vid).getName(), -1);
 
             View settingBtn = row.findViewByStringId("setting");
@@ -1202,6 +1462,18 @@ public final class FCLBootstrap {
                 ViewRootImpl.endBatch(true);
                 showToast("已切换版本: " + vid);
             });
+            sv.addListItem(row);
+        }
+
+        if (shown == 0) {
+            View row = LayoutInflater.inflate(appContext, "item_about");
+            row.setBackgroundColor(0xF5FFFFFF);
+            row.setBackgroundCornerRadius(8f);
+            row.setPadding(12, 14, 12, 14);
+            setTextById(row, "title", localVersions.isEmpty()
+                    ? "本地暂无已安装的 Minecraft 版本，点击前往「下载」页面安装"
+                    : "当前分类下暂无版本", -1);
+            row.setOnClickListener(v -> navigateTo("download", true));
             sv.addListItem(row);
         }
     }
@@ -1281,7 +1553,7 @@ public final class FCLBootstrap {
             showToast("渲染后端加载失败: " + r[1]);
             return;
         }
-        if (gameRepository == null || config.selectedVersionId.isEmpty() || !gameRepository.hasVersion(config.selectedVersionId)) {
+        if (!hasActiveVersion()) {
             showToast("后端就绪 [" + r[1] + "]，请先在「下载」页安装游戏版本");
             navigateTo("download", true);
             return;
