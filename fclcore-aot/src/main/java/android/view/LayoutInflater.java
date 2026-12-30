@@ -2,8 +2,12 @@ package android.view;
 
 import android.content.Context;
 import android.graphics.Canvas;
+import android.widget.CoordinatorLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.SwitchView;
+import android.widget.TabLayout;
 import android.widget.TextView;
 import androidx.constraintlayout.widget.ConstraintLayout;
 import org.w3c.dom.Document;
@@ -117,12 +121,29 @@ public final class LayoutInflater {
         View view;
 
         switch (shortTag) {
+            case "CoordinatorLayout":
+                view = new CoordinatorLayout(context);
+                break;
             case "ConstraintLayout":
             case "FCLConstraintLayout":
-            case "CoordinatorLayout":
             case "FCLUILayout":
             case "ViewPager2":
+            case "FrameLayout":
+            case "RelativeLayout":
+            case "SkinViewer":
                 view = new ConstraintLayout(context);
+                break;
+            case "ScrollView":
+            case "NestedScrollView":
+                view = new ScrollView(context, false);
+                break;
+            case "RecyclerView":
+            case "ListView":
+                view = new ScrollView(context, true);
+                break;
+            case "FCLTabLayout":
+            case "TabLayout":
+                view = new TabLayout(context);
                 break;
             case "LinearLayout":
             case "LinearLayoutCompat":
@@ -132,6 +153,81 @@ public final class LayoutInflater {
                 String orient = el.getAttribute("android:orientation");
                 ll.setOrientation("horizontal".equals(orient) ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
                 view = ll;
+                break;
+            }
+            case "FCLSwitch":
+            case "SwitchCompat":
+            case "Switch": {
+                SwitchView sw = new SwitchView(context, SwitchView.MODE_SWITCH);
+                sw.setText(resolveString(el.getAttribute("android:text")));
+                view = sw;
+                break;
+            }
+            case "FCLCheckBox":
+            case "CheckBox": {
+                SwitchView cb = new SwitchView(context, SwitchView.MODE_CHECKBOX);
+                cb.setText(resolveString(el.getAttribute("android:text")));
+                cb.setChecked("true".equals(el.getAttribute("android:checked")));
+                view = cb;
+                break;
+            }
+            case "FCLRadioButton":
+            case "RadioButton": {
+                SwitchView rb = new SwitchView(context, SwitchView.MODE_RADIO);
+                rb.setText(resolveString(el.getAttribute("android:text")));
+                rb.setChecked("true".equals(el.getAttribute("android:checked")));
+                view = rb;
+                break;
+            }
+            case "FCLEditText":
+            case "EditText": {
+                TextView et = new TextView(context);
+                String txt = resolveString(el.getAttribute("android:text"));
+                String hint = resolveString(el.getAttribute("android:hint"));
+                if (!txt.isEmpty()) {
+                    et.setText(txt);
+                    et.setTextColor(0xFF1A1A1A);
+                } else {
+                    et.setText(hint.isEmpty() ? "搜索..." : hint);
+                    et.setTextColor(0xFF7A8599);
+                }
+                et.setTextSize(13f);
+                et.setSingleLine(true);
+                et.setBackgroundColor(0xF2FFFFFF);
+                et.setBackgroundCornerRadius(7f);
+                et.setBorder(0x38000000, 1f);
+                et.setPadding(10, 7, 10, 7);
+                view = et;
+                break;
+            }
+            case "FCLSpinner":
+            case "AppCompatSpinner":
+            case "Spinner": {
+                TextView sp = new TextView(context);
+                sp.setText("▾");
+                sp.setTextSize(13f);
+                sp.setTextColor(0xFF222222);
+                sp.setBackgroundColor(0xF2FFFFFF);
+                sp.setBackgroundCornerRadius(6f);
+                sp.setBorder(0x33000000, 1f);
+                sp.setPadding(10, 6, 10, 6);
+                sp.setClickable(true);
+                view = sp;
+                break;
+            }
+            case "FCLProgressBar":
+            case "ProgressBar":
+            case "WaveProgressView":
+            case "VideoView": {
+                View pb = new View(context);
+                pb.setVisibility(View.GONE);
+                view = pb;
+                break;
+            }
+            case "View":
+            case "FCLView":
+            case "Space": {
+                view = new View(context);
                 break;
             }
             case "FCLTextView":
@@ -145,8 +241,15 @@ public final class LayoutInflater {
                 tv.setTextSize(ts);
                 tv.setBold(el.getAttribute("android:textStyle").contains("bold"));
                 tv.setSingleLine("true".equals(el.getAttribute("android:singleLine")));
-                if (el.getAttribute("android:gravity").contains("center")) {
+                String grav = el.getAttribute("android:gravity");
+                if (grav.contains("end") || grav.contains("right")) {
+                    tv.setTextAlign(Canvas.ALIGN_RIGHT);
+                } else if (grav.contains("center")) {
                     tv.setTextAlign(Canvas.ALIGN_CENTER);
+                }
+                String tc = el.getAttribute("android:textColor");
+                if (tc != null && !tc.isEmpty() && !tc.startsWith("?")) {
+                    tv.setTextColor(resolveColor(tc, 0xFF1A1A1A));
                 }
                 if ("FCLDynamicIsland".equals(shortTag)) {
                     tv.setBackgroundColor(0xEB7797CF);
@@ -159,7 +262,7 @@ public final class LayoutInflater {
                     tv.setBackgroundCornerRadius(8f);
                     tv.setTextColor(0xFFFFFFFF);
                     tv.setTextAlign(Canvas.ALIGN_CENTER);
-                    tv.setPadding(14, 8, 14, 8);
+                    tv.setPadding(14, 7, 14, 7);
                     tv.setClickable(true);
                 }
                 view = tv;
@@ -167,14 +270,18 @@ public final class LayoutInflater {
             }
             case "FCLMenuView":
             case "FCLImageView":
+            case "AppCompatImageView":
             case "ImageView":
             case "FCLImageButton":
             case "ImageButton": {
                 ImageView iv = new ImageView(context);
                 String src = el.getAttribute("android:src");
+                String appSrc = el.getAttribute("app:srcCompat");
                 String bg = el.getAttribute("android:background");
                 if (src != null && src.startsWith("@drawable/")) {
                     iv.setImageDrawableName(src.substring("@drawable/".length()));
+                } else if (appSrc != null && appSrc.startsWith("@drawable/")) {
+                    iv.setImageDrawableName(appSrc.substring("@drawable/".length()));
                 } else if (bg != null && bg.startsWith("@drawable/ic_")) {
                     iv.setImageDrawableName(bg.substring("@drawable/".length()));
                 }
@@ -184,7 +291,7 @@ public final class LayoutInflater {
                     iv.setBackgroundCornerRadius(8f);
                     iv.setClickable(true);
                 } else if ("FCLImageButton".equals(shortTag) || "ImageButton".equals(shortTag)) {
-                    iv.setImageTintColor(0xFF222222);
+                    iv.setImageTintColor(0xFF2B2B2B);
                     iv.setClickable(true);
                 }
                 view = iv;
@@ -201,7 +308,7 @@ public final class LayoutInflater {
             view.setStringId(stripId(rawId));
         }
 
-        // Visibility
+        // Visibility (keep progress bars hidden unless explicitly visible in code)
         String vis = el.getAttribute("android:visibility");
         if ("gone".equals(vis)) view.setVisibility(View.GONE);
         else if ("invisible".equals(vis)) view.setVisibility(View.INVISIBLE);
@@ -236,8 +343,25 @@ public final class LayoutInflater {
         ViewGroup.LayoutParams lp = parseLayoutParams(el, shortTag);
         view.setLayoutParams(lp);
 
-        // Recurse children
-        if (view instanceof ViewGroup) {
+        // Recurse children (handle TabItem directly inside TabLayout)
+        if (view instanceof TabLayout) {
+            TabLayout tl = (TabLayout) view;
+            NodeList nl = el.getChildNodes();
+            for (int i = 0; i < nl.getLength(); i++) {
+                Node n = nl.item(i);
+                if (n.getNodeType() == Node.ELEMENT_NODE) {
+                    Element childEl = (Element) n;
+                    String cTag = childEl.getTagName();
+                    if (cTag.endsWith("TabItem")) {
+                        String tText = resolveString(childEl.getAttribute("android:text"));
+                        String tIcon = childEl.getAttribute("android:icon");
+                        String iconName = (tIcon != null && tIcon.startsWith("@drawable/"))
+                                ? tIcon.substring("@drawable/".length()) : null;
+                        tl.addTab(tText, iconName);
+                    }
+                }
+            }
+        } else if (view instanceof ViewGroup) {
             ViewGroup vg = (ViewGroup) view;
             NodeList nl = el.getChildNodes();
             for (int i = 0; i < nl.getLength(); i++) {
@@ -252,16 +376,42 @@ public final class LayoutInflater {
     }
 
     private static void applyShapeDrawable(View view, String name) {
+        // Crisp light-theme surface styles matching real Android FCL drawables
+        if ("bg_container_white".equals(name)) {
+            view.setBackgroundColor(0xE8F6F7FA);
+            view.setBackgroundCornerRadius(10f);
+            view.setBorder(0x18000000, 0.8f);
+            return;
+        }
+        if ("bg_item_rounded".equals(name)) {
+            view.setBackgroundColor(0xF5FFFFFF);
+            view.setBackgroundCornerRadius(8f);
+            view.setBorder(0x1F000000, 0.8f);
+            return;
+        }
+        if ("bg_tab_top_rounded".equals(name)) {
+            view.setBackgroundColor(0xEEFFFFFF);
+            view.setBackgroundCornerRadius(10f);
+            view.setBorder(0x18000000, 0.8f);
+            return;
+        }
+        if ("bg_container_transparent_clickable".equals(name)) {
+            view.setBackgroundColor(0xD8FFFFFF);
+            view.setBackgroundCornerRadius(8f);
+            view.setBorder(0x1C000000, 0.8f);
+            view.setClickable(true);
+            return;
+        }
+
         if (resRoot == null) return;
         File f = new File(resRoot, "drawable/" + name + ".xml");
         if (!f.exists()) return;
         try {
             Document doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(f);
-            if (!"shape".equals(doc.getDocumentElement().getTagName())) return;
             NodeList solids = doc.getElementsByTagName("solid");
             if (solids.getLength() > 0) {
                 String col = ((Element) solids.item(0)).getAttribute("android:color");
-                view.setBackgroundColor(resolveColor(col, 0xCCFFFFFF));
+                view.setBackgroundColor(resolveColor(col, 0xE6FFFFFF));
             }
             NodeList corners = doc.getElementsByTagName("corners");
             if (corners.getLength() > 0) {
@@ -269,6 +419,13 @@ public final class LayoutInflater {
                 float r = parseDimen(c.getAttribute("android:radius"), 0f);
                 if (r <= 0) r = parseDimen(c.getAttribute("android:topLeftRadius"), 0f);
                 if (r > 0) view.setBackgroundCornerRadius(r);
+            }
+            NodeList strokes = doc.getElementsByTagName("stroke");
+            if (strokes.getLength() > 0) {
+                Element s = (Element) strokes.item(0);
+                int sc = resolveColor(s.getAttribute("android:color"), 0x22000000);
+                float sw = parseDimen(s.getAttribute("android:width"), 1f);
+                view.setBorder(sc, sw);
             }
         } catch (Exception ignored) {}
     }

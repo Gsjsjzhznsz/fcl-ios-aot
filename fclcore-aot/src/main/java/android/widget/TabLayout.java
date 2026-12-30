@@ -1,0 +1,125 @@
+package android.widget;
+
+import android.content.Context;
+import android.graphics.Canvas;
+import android.view.View;
+import android.view.ViewGroup;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Native FCLTabLayout rendering upstream TabItem icons & labels with active indicator bar.
+ */
+public class TabLayout extends LinearLayout {
+
+    public interface OnTabSelectedListener {
+        void onTabSelected(int position);
+    }
+
+    private final List<TabCell> tabs = new ArrayList<>();
+    private int selectedIndex = 0;
+    private OnTabSelectedListener listener;
+
+    public TabLayout(Context context) {
+        super(context);
+        setOrientation(HORIZONTAL);
+        setBackgroundColor(0xE8FFFFFF);
+        setBackgroundCornerRadius(10f);
+        setPadding(6, 4, 6, 4);
+    }
+
+    public void setOnTabSelectedListener(OnTabSelectedListener l) {
+        this.listener = l;
+    }
+
+    public int getSelectedTabPosition() {
+        return selectedIndex;
+    }
+
+    public int getTabCount() {
+        return tabs.size();
+    }
+
+    public void addTab(String title, String iconDrawableName) {
+        final int idx = tabs.size();
+        TabCell cell = new TabCell(context, title, iconDrawableName);
+        LayoutParams lp = new LayoutParams(0, LayoutParams.WRAP_CONTENT);
+        lp.weight = 1f;
+        cell.setLayoutParams(lp);
+        cell.setOnClickListener(v -> selectTab(idx, true));
+        tabs.add(cell);
+        addView(cell);
+        updateSelectionVisuals();
+    }
+
+    public void selectTab(int index, boolean notify) {
+        if (index < 0 || index >= tabs.size()) return;
+        selectedIndex = index;
+        updateSelectionVisuals();
+        if (notify && listener != null) {
+            listener.onTabSelected(index);
+        }
+    }
+
+    private void updateSelectionVisuals() {
+        for (int i = 0; i < tabs.size(); i++) {
+            tabs.get(i).setActive(i == selectedIndex);
+        }
+        invalidate();
+    }
+
+    private static final class TabCell extends View {
+        private final String title;
+        private final String iconName;
+        private boolean active = false;
+
+        TabCell(Context context, String title, String iconName) {
+            super(context);
+            this.title = title != null ? title : "";
+            this.iconName = iconName;
+            setClickable(true);
+            setPadding(6, 8, 6, 10);
+        }
+
+        void setActive(boolean a) {
+            this.active = a;
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            float tw = Canvas.measureTextWidth(title, 12.5f, active);
+            int iconW = (iconName != null && !iconName.isEmpty()) ? 20 : 0;
+            int desiredW = (int) Math.ceil(tw) + iconW + paddingLeft + paddingRight + 8;
+            int desiredH = 38;
+            setMeasuredDimension(resolveSize(desiredW, widthMeasureSpec), resolveSize(desiredH, heightMeasureSpec));
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getWidth(), h = getHeight();
+            int color = active ? 0xFF4E77C1 : 0xFF3A3A3A;
+            if (active) {
+                canvas.drawRoundRect(3, 2, w - 3, h - 4, 7f, 7f, 0x227797CF);
+            }
+            float textW = Canvas.measureTextWidth(title, 12.5f, active);
+            boolean hasIcon = iconName != null && !iconName.isEmpty();
+            float iconSize = hasIcon ? 16f : 0f;
+            float gap = (hasIcon && !title.isEmpty()) ? 5f : 0f;
+            float totalW = iconSize + gap + textW;
+            float startX = Math.max(4f, (w - totalW) / 2f);
+
+            if (hasIcon) {
+                float iy = (h - 3f - iconSize) / 2f;
+                canvas.drawDrawable(iconName, startX, iy, startX + iconSize, iy + iconSize, Canvas.SCALE_FIT_CENTER, color);
+            }
+            if (!title.isEmpty()) {
+                float tx = startX + iconSize + gap;
+                float ty = (h - 3f - 12.5f * 1.2f) / 2f;
+                canvas.drawText(title, tx, ty, Math.max(10f, w - tx - 4f), 12.5f, color, active, Canvas.ALIGN_LEFT);
+            }
+            if (active) {
+                canvas.drawRoundRect(w * 0.2f, h - 3.5f, w * 0.8f, h - 1f, 1.5f, 1.5f, 0xFF4E77C1);
+            }
+        }
+    }
+}

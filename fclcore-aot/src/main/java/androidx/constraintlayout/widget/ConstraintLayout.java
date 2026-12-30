@@ -27,22 +27,32 @@ public class ConstraintLayout extends ViewGroup {
         int innerW = Math.max(0, parentW - paddingLeft - paddingRight);
         int innerH = Math.max(0, parentH - paddingTop - paddingBottom);
 
-        // Pass 1: measure children with known / wrap_content sizes first
         Map<String, View> byId = new HashMap<>();
         for (View c : children) {
             if (!c.getStringId().isEmpty()) byId.put(c.getStringId(), c);
         }
 
+        // Pass 1: measure children with known / wrap_content sizes first
         for (View c : children) {
             if (c.getVisibility() == GONE) continue;
             LayoutParams lp = c.getLayoutParams();
-            int cwSpec = computeChildSpec(lp.width, lp.widthPercent, innerW - lp.marginLeft - lp.marginRight, true);
-            int chSpec = computeChildSpec(lp.height, lp.heightPercent, innerH - lp.marginTop - lp.marginBottom, false);
+            int cwSpec = computeChildSpec(lp.width, lp.widthPercent, innerW - lp.marginLeft - lp.marginRight);
+            int chSpec = computeChildSpec(lp.height, lp.heightPercent, innerH - lp.marginTop - lp.marginBottom);
             c.measure(cwSpec, chSpec);
         }
 
-        // Pass 2: resolve 0dp (MATCH_CONSTRAINT) children bounded between sibling anchors (e.g. ui_layout, version_name)
-        for (View c : children) {
+        // Pass 2: resolve 0dp (MATCH_CONSTRAINT) children bounded between sibling anchors
+        int probeW = (wMode == MeasureSpec.EXACTLY) ? innerW : 0;
+        int probeH = (hMode == MeasureSpec.EXACTLY) ? innerH : 0;
+        int[][] preRects = solvePositions(probeW, probeH, byId);
+        Map<String, Integer> idxById = new HashMap<>();
+        for (int i = 0; i < children.size(); i++) {
+            String cid = children.get(i).getStringId();
+            if (!cid.isEmpty()) idxById.put(cid, i);
+        }
+
+        for (int i = 0; i < children.size(); i++) {
+            View c = children.get(i);
             if (c.getVisibility() == GONE) continue;
             LayoutParams lp = c.getLayoutParams();
             boolean remeasure = false;
@@ -50,15 +60,15 @@ public class ConstraintLayout extends ViewGroup {
             int chSpec = MeasureSpec.makeMeasureSpec(c.getMeasuredHeight(), MeasureSpec.EXACTLY);
 
             if (lp.width == 0 && lp.widthPercent <= 0) {
-                int leftEdge = resolveLeftEdge(lp, byId, innerW);
-                int rightEdge = resolveRightEdge(lp, byId, innerW);
+                int leftEdge = resolveLeftEdge(lp, preRects, idxById);
+                int rightEdge = resolveRightEdge(lp, preRects, idxById, innerW);
                 int w = Math.max(0, rightEdge - leftEdge - lp.marginLeft - lp.marginRight);
                 cwSpec = MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY);
                 remeasure = true;
             }
             if (lp.height == 0 && lp.heightPercent <= 0) {
-                int topEdge = resolveTopEdge(lp, byId, innerH);
-                int bottomEdge = resolveBottomEdge(lp, byId, innerH);
+                int topEdge = resolveTopEdge(lp, preRects, idxById);
+                int bottomEdge = resolveBottomEdge(lp, preRects, idxById, innerH);
                 int h = Math.max(0, bottomEdge - topEdge - lp.marginTop - lp.marginBottom);
                 chSpec = MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY);
                 remeasure = true;
@@ -68,7 +78,9 @@ public class ConstraintLayout extends ViewGroup {
             }
         }
 
-        // Compute wrap_content dimensions for this ConstraintLayout itself
+        // Compute wrap_content dimensions for this ConstraintLayout itself.
+        // Pass 0 for any non-EXACTLY axis so children anchored to parent end/bottom
+        // do not artificially stretch wrap_content cards (e.g. start button, version_card, account).
         int maxChildW = 0;
         int maxChildH = 0;
         if ("left_menu".equals(stringId)) {
@@ -77,8 +89,7 @@ public class ConstraintLayout extends ViewGroup {
             }
             maxChildH = innerH;
         } else {
-            // Compute stacked bounds for wrap_content cards like account, version_card, start
-            int[] bounds = computeBounds(innerW, innerH, byId);
+            int[] bounds = computeBounds(probeW, probeH, byId);
             maxChildW = bounds[0];
             maxChildH = bounds[1];
         }
@@ -88,55 +99,63 @@ public class ConstraintLayout extends ViewGroup {
         setMeasuredDimension(finalW, finalH);
     }
 
-    private int computeChildSpec(int lpDim, float pct, int avail, boolean isWidth) {
+    private int computeChildSpec(int lpDim, float pct, int avail) {
         if (pct > 0f) {
             return MeasureSpec.makeMeasureSpec(Math.max(0, (int) (avail * pct)), MeasureSpec.EXACTLY);
         }
         if (lpDim == LayoutParams.MATCH_PARENT) {
             return MeasureSpec.makeMeasureSpec(Math.max(0, avail), MeasureSpec.EXACTLY);
         }
-        if (lpDim == LayoutParams.WRAP_CONTENT) {
-            return MeasureSpec.makeMeasureSpec(Math.max(0, avail), MeasureSpec.AT_MOST);
-        }
-        if (lpDim == 0) {
-            // 0dp MATCH_CONSTRAINT: initial pass AT_MOST, refined in Pass 2
+        if (lpDim == LayoutParams.WRAP_CONTENT || lpDim == 0) {
             return MeasureSpec.makeMeasureSpec(Math.max(0, avail), MeasureSpec.AT_MOST);
         }
         return MeasureSpec.makeMeasureSpec(Math.max(0, lpDim), MeasureSpec.EXACTLY);
     }
 
-    private int resolveLeftEdge(LayoutParams lp, Map<String, View> byId, int innerW) {
+    private int resolveLeftEdge(LayoutParams lp, int[][] rects, Map<String, Integer> idxById) {
         if ("parent".equals(lp.startToStartOf)) return 0;
-        if (lp.startToEndOf != null) {
-            View t = byId.get(lp.startToEndOf);
-            if (t != null && t.getVisibility() != GONE) return t.getMeasuredWidth() + t.getLayoutParams().marginLeft + t.getLayoutParams().marginRight;
+        if (lp.startToStartOf != null && idxById.containsKey(lp.startToStartOf)) {
+            return rects[idxById.get(lp.startToStartOf)][0];
+        }
+        if (lp.startToEndOf != null && idxById.containsKey(lp.startToEndOf)) {
+            int ti = idxById.get(lp.startToEndOf);
+            return children.get(ti).getVisibility() == GONE ? 0 : rects[ti][2];
         }
         return 0;
     }
 
-    private int resolveRightEdge(LayoutParams lp, Map<String, View> byId, int innerW) {
+    private int resolveRightEdge(LayoutParams lp, int[][] rects, Map<String, Integer> idxById, int innerW) {
         if ("parent".equals(lp.endToEndOf)) return innerW;
-        if (lp.endToStartOf != null) {
-            View t = byId.get(lp.endToStartOf);
-            if (t != null && t.getVisibility() != GONE) return innerW - t.getMeasuredWidth() - t.getLayoutParams().marginLeft - t.getLayoutParams().marginRight;
+        if (lp.endToEndOf != null && idxById.containsKey(lp.endToEndOf)) {
+            return rects[idxById.get(lp.endToEndOf)][2];
+        }
+        if (lp.endToStartOf != null && idxById.containsKey(lp.endToStartOf)) {
+            int ti = idxById.get(lp.endToStartOf);
+            return children.get(ti).getVisibility() == GONE ? innerW : rects[ti][0];
         }
         return innerW;
     }
 
-    private int resolveTopEdge(LayoutParams lp, Map<String, View> byId, int innerH) {
+    private int resolveTopEdge(LayoutParams lp, int[][] rects, Map<String, Integer> idxById) {
         if ("parent".equals(lp.topToTopOf)) return 0;
-        if (lp.topToBottomOf != null) {
-            View t = byId.get(lp.topToBottomOf);
-            if (t != null && t.getVisibility() != GONE) return t.getMeasuredHeight() + t.getLayoutParams().marginTop + t.getLayoutParams().marginBottom;
+        if (lp.topToTopOf != null && idxById.containsKey(lp.topToTopOf)) {
+            return rects[idxById.get(lp.topToTopOf)][1];
+        }
+        if (lp.topToBottomOf != null && idxById.containsKey(lp.topToBottomOf)) {
+            int ti = idxById.get(lp.topToBottomOf);
+            return children.get(ti).getVisibility() == GONE ? 0 : rects[ti][3];
         }
         return 0;
     }
 
-    private int resolveBottomEdge(LayoutParams lp, Map<String, View> byId, int innerH) {
+    private int resolveBottomEdge(LayoutParams lp, int[][] rects, Map<String, Integer> idxById, int innerH) {
         if ("parent".equals(lp.bottomToBottomOf)) return innerH;
-        if (lp.bottomToTopOf != null) {
-            View t = byId.get(lp.bottomToTopOf);
-            if (t != null && t.getVisibility() != GONE) return innerH - t.getMeasuredHeight() - t.getLayoutParams().marginTop - t.getLayoutParams().marginBottom;
+        if (lp.bottomToBottomOf != null && idxById.containsKey(lp.bottomToBottomOf)) {
+            return rects[idxById.get(lp.bottomToBottomOf)][3];
+        }
+        if (lp.bottomToTopOf != null && idxById.containsKey(lp.bottomToTopOf)) {
+            int ti = idxById.get(lp.bottomToTopOf);
+            return children.get(ti).getVisibility() == GONE ? innerH : rects[ti][1];
         }
         return innerH;
     }
@@ -147,8 +166,9 @@ public class ConstraintLayout extends ViewGroup {
         for (int i = 0; i < children.size(); i++) {
             View c = children.get(i);
             if (c.getVisibility() == GONE) continue;
-            maxR = Math.max(maxR, rects[i][2]);
-            maxB = Math.max(maxB, rects[i][3]);
+            LayoutParams lp = c.getLayoutParams();
+            maxR = Math.max(maxR, rects[i][2] + lp.marginRight);
+            maxB = Math.max(maxB, rects[i][3] + lp.marginBottom);
         }
         return new int[]{maxR, maxB};
     }
@@ -245,13 +265,15 @@ public class ConstraintLayout extends ViewGroup {
                     leftAnchor = (children.get(ti).getVisibility() == GONE ? 0 : r[ti][2]) + lp.marginLeft;
                 }
 
-                if ("parent".equals(lp.endToEndOf)) rightAnchor = innerW - lp.marginRight;
-                else if (lp.endToEndOf != null && idxById.containsKey(lp.endToEndOf)) {
-                    int ti = idxById.get(lp.endToEndOf);
-                    rightAnchor = r[ti][2] - lp.marginRight;
-                } else if (lp.endToStartOf != null && idxById.containsKey(lp.endToStartOf)) {
-                    int ti = idxById.get(lp.endToStartOf);
-                    rightAnchor = (children.get(ti).getVisibility() == GONE ? innerW : r[ti][0]) - lp.marginRight;
+                if (innerW > 0) {
+                    if ("parent".equals(lp.endToEndOf)) rightAnchor = innerW - lp.marginRight;
+                    else if (lp.endToEndOf != null && idxById.containsKey(lp.endToEndOf)) {
+                        int ti = idxById.get(lp.endToEndOf);
+                        rightAnchor = r[ti][2] - lp.marginRight;
+                    } else if (lp.endToStartOf != null && idxById.containsKey(lp.endToStartOf)) {
+                        int ti = idxById.get(lp.endToStartOf);
+                        rightAnchor = (children.get(ti).getVisibility() == GONE ? innerW : r[ti][0]) - lp.marginRight;
+                    }
                 }
 
                 if (leftAnchor != null && rightAnchor != null) {
@@ -286,13 +308,15 @@ public class ConstraintLayout extends ViewGroup {
                     topAnchor = (children.get(ti).getVisibility() == GONE ? 0 : r[ti][3]) + lp.marginTop;
                 }
 
-                if ("parent".equals(lp.bottomToBottomOf)) bottomAnchor = innerH - lp.marginBottom;
-                else if (lp.bottomToBottomOf != null && idxById.containsKey(lp.bottomToBottomOf)) {
-                    int ti = idxById.get(lp.bottomToBottomOf);
-                    bottomAnchor = r[ti][3] - lp.marginBottom;
-                } else if (lp.bottomToTopOf != null && idxById.containsKey(lp.bottomToTopOf)) {
-                    int ti = idxById.get(lp.bottomToTopOf);
-                    bottomAnchor = (children.get(ti).getVisibility() == GONE ? innerH : r[ti][1]) - lp.marginBottom;
+                if (innerH > 0) {
+                    if ("parent".equals(lp.bottomToBottomOf)) bottomAnchor = innerH - lp.marginBottom;
+                    else if (lp.bottomToBottomOf != null && idxById.containsKey(lp.bottomToBottomOf)) {
+                        int ti = idxById.get(lp.bottomToBottomOf);
+                        bottomAnchor = r[ti][3] - lp.marginBottom;
+                    } else if (lp.bottomToTopOf != null && idxById.containsKey(lp.bottomToTopOf)) {
+                        int ti = idxById.get(lp.bottomToTopOf);
+                        bottomAnchor = (children.get(ti).getVisibility() == GONE ? innerH : r[ti][1]) - lp.marginBottom;
+                    }
                 }
 
                 if (topAnchor != null && bottomAnchor != null) {
