@@ -27,6 +27,8 @@ import java.util.Map;
 public final class LayoutInflater {
     private static final Map<String, String> STRINGS = new HashMap<>();
     private static final Map<String, Integer> COLORS = new HashMap<>();
+    private static final Map<String, Document> LAYOUT_CACHE = new HashMap<>();
+    private static final Map<String, Document> SHAPE_CACHE = new HashMap<>();
     private static String resRoot = null;
     private static boolean resourcesLoaded = false;
 
@@ -105,10 +107,18 @@ public final class LayoutInflater {
     public static View inflate(Context context, String layoutName) {
         ensureResourcesLoaded();
         if (resRoot == null || resRoot.isEmpty()) return new ConstraintLayout(context);
-        File file = new File(resRoot, "layout/" + (layoutName.endsWith(".xml") ? layoutName : layoutName + ".xml"));
-        if (!file.exists()) return new ConstraintLayout(context);
+        String fname = layoutName.endsWith(".xml") ? layoutName : (layoutName + ".xml");
         try {
-            Document doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file);
+            Document doc;
+            synchronized (LAYOUT_CACHE) {
+                doc = LAYOUT_CACHE.get(fname);
+                if (doc == null) {
+                    File file = new File(resRoot, "layout/" + fname);
+                    if (!file.exists()) return new ConstraintLayout(context);
+                    doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file);
+                    LAYOUT_CACHE.put(fname, doc);
+                }
+            }
             return buildElement(context, doc.getDocumentElement());
         } catch (Exception e) {
             return new ConstraintLayout(context);
@@ -404,10 +414,17 @@ public final class LayoutInflater {
         }
 
         if (resRoot == null) return;
-        File f = new File(resRoot, "drawable/" + name + ".xml");
-        if (!f.exists()) return;
         try {
-            Document doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(f);
+            Document doc;
+            synchronized (SHAPE_CACHE) {
+                doc = SHAPE_CACHE.get(name);
+                if (doc == null) {
+                    File f = new File(resRoot, "drawable/" + name + ".xml");
+                    if (!f.exists()) return;
+                    doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(f);
+                    SHAPE_CACHE.put(name, doc);
+                }
+            }
             NodeList solids = doc.getElementsByTagName("solid");
             if (solids.getLength() > 0) {
                 String col = ((Element) solids.item(0)).getAttribute("android:color");

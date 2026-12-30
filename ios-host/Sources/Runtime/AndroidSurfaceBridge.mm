@@ -22,6 +22,22 @@ static int gCanvasWidthPx = 0;
 static int gCanvasHeightPx = 0;
 static float gCanvasDensity = 2.0f;
 static NSMutableDictionary<NSString *, UIImage *> *gImageCache = nil;
+static NSMutableDictionary<NSNumber *, id> *gFontCache = nil;
+static CGColorSpaceRef gSharedRGBColorSpace = NULL;
+static dispatch_queue_t gUIQueue = nil;
+static volatile int gPendingMove = 0;
+static volatile float gPendingMoveX = 0;
+static volatile float gPendingMoveY = 0;
+
+static dispatch_queue_t getUIQueue(void) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0);
+        gUIQueue = dispatch_queue_create("com.fclios.android.ui", attr);
+        gSharedRGBColorSpace = CGColorSpaceCreateDeviceRGB();
+    });
+    return gUIQueue;
+}
 
 // Forward declaration for dladdr
 FCL_JNI_EXPORT void JNICALL Java_android_view_ViewRootImpl_nRegisterNativeCallbacks(JNIEnv *env, jclass clazz);
@@ -230,6 +246,23 @@ static CGImageRef loadCachedCGImage(NSString *name, CGSize targetSize, uint32_t 
         if ([fm fileExistsAtPath:p]) {
             UIImage *img = [UIImage imageWithContentsOfFile:p];
             if (img) {
+                // Pre-scale large raster drawables (like background_light) once to exact canvas pixel size
+                int dstW = (int)MAX(16.0, targetSize.width * gCanvasDensity);
+                int dstH = (int)MAX(16.0, targetSize.height * gCanvasDensity);
+                if (img.CGImage && (CGImageGetWidth(img.CGImage) > (size_t)(dstW + 64) || CGImageGetHeight(img.CGImage) > (size_t)(dstH + 64))) {
+                    CGContextRef sc = CGBitmapContextCreate(NULL, dstW, dstH, 8, dstW * 4, gSharedRGBColorSpace ?: CGColorSpaceCreateDeviceRGB(),
+                                                            kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+                    if (sc) {
+                        CGContextSetInterpolationQuality(sc, kCGInterpolationMedium);
+                        CGContextDrawImage(sc, CGRectMake(0, 0, dstW, dstH), img.CGImage);
+                        CGImageRef scaled = CGBitmapContextCreateImage(sc);
+                        CGContextRelease(sc);
+                        if (scaled) {
+                            img = [UIImage imageWithCGImage:scaled];
+                            CGImageRelease(scaled);
+                        }
+                    }
+                }
                 gImageCache[key] = img;
                 return img.CGImage;
             }
@@ -288,8 +321,20 @@ static void setCGColorFromARGB(CGContextRef ctx, jint argb, bool fill) {
     else CGContextSetRGBStrokeColor(ctx, r, g, b, a);
 }
 
-static CTFontRef createThreadSafeCTFont(CGFloat size, bool bold) {
-    return CTFontCreateUIFontForLanguage(bold ? kCTFontUIFontEmphasizedSystem : kCTFontUIFontSystem, size, NULL);
+static CTFontRef getCachedCTFont(CGFloat size, bool bold) {
+    @synchronized([FCLAndroidSurfaceView class]) {
+        if (!gFontCache) gFontCache = [NSMutableDictionary dictionary];
+        int keyInt = ((int)llround(size * 10.0) << 1) | (bold ? 1 : 0);
+        NSNumber *key = @(keyInt);
+        id cached = gFontCache[key];
+        if (cached) return (__bridge CTFontRef)cached;
+        CTFontRef font = CTFontCreateUIFontForLanguage(bold ? kCTFontUIFontEmphasizedSystem : kCTFontUIFontSystem, size, NULL);
+        if (font) {
+            gFontCache[key] = CFBridgingRelease(font);
+            return (__bridge CTFontRef)gFontCache[key];
+        }
+        return NULL;
+    }
 }
 
 // MARK: - FCLAndroidSurfaceView
@@ -378,16 +423,13 @@ static CTFontRef createThreadSafeCTFont(CGFloat size, bool bold) {
     float density = (float)[UIScreen mainScreen].scale;
     if (w <= 0 || h <= 0) return;
 
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+    dispatch_async(getUIQueue(), ^{
         JNIEnv *env = NULL;
-        bool attached = false;
         if (gJavaVM->GetEnv((void **)&env, JNI_VERSION_1_6) != JNI_OK) {
             if (gJavaVM->AttachCurrentThread((void **)&env, NULL) != JNI_OK) return;
-            attached = true;
         }
         env->CallStaticVoidMethod(gViewRootClass, gOnSurfaceChangedMethod, (jint)w, (jint)h, (jfloat)density);
         if (env->ExceptionCheck()) env->ExceptionClear();
-        if (attached) gJavaVM->DetachCurrentThread();
     });
 }
 
@@ -399,16 +441,26 @@ static CTFontRef createThreadSafeCTFont(CGFloat size, bool bold) {
     float x = (float)pt.x;
     float y = (float)pt.y;
 
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+    if (action == 2) {
+        gPendingMoveX = x;
+        gPendingMoveY = y;
+        if (__sync_lock_test_and_set(&gPendingMove, 1) == 1) {
+            return; // Coalesce rapid 120Hz touch move events
+        }
+    }
+    dispatch_async(getUIQueue(), ^{
+        float tx = x, ty = y;
+        if (action == 2) {
+            tx = gPendingMoveX;
+            ty = gPendingMoveY;
+            __sync_lock_release(&gPendingMove);
+        }
         JNIEnv *env = NULL;
-        bool attached = false;
         if (gJavaVM->GetEnv((void **)&env, JNI_VERSION_1_6) != JNI_OK) {
             if (gJavaVM->AttachCurrentThread((void **)&env, NULL) != JNI_OK) return;
-            attached = true;
         }
-        env->CallStaticVoidMethod(gViewRootClass, gDispatchTouchMethod, (jint)action, (jfloat)x, (jfloat)y);
+        env->CallStaticVoidMethod(gViewRootClass, gDispatchTouchMethod, (jint)action, (jfloat)tx, (jfloat)ty);
         if (env->ExceptionCheck()) env->ExceptionClear();
-        if (attached) gJavaVM->DetachCurrentThread();
     });
 }
 
@@ -525,16 +577,16 @@ Java_android_graphics_Canvas_nDrawText(JNIEnv *env, jclass clazz, jstring jtext,
     if (utf) env->ReleaseStringUTFChars(jtext, utf);
     if (str.length == 0) return;
 
-    CTFontRef font = createThreadSafeCTFont(textSize, bold != JNI_FALSE);
+    CTFontRef font = getCachedCTFont(textSize, bold != JNI_FALSE);
+    if (!font) return;
     CGFloat comps[4] = {
         ((argb >> 16) & 0xFF) / 255.0,
         ((argb >> 8) & 0xFF) / 255.0,
         (argb & 0xFF) / 255.0,
         ((argb >> 24) & 0xFF) / 255.0
     };
-    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGColorSpaceRef cs = gSharedRGBColorSpace ?: CGColorSpaceCreateDeviceRGB();
     CGColorRef cgColor = CGColorCreate(cs, comps);
-    CGColorSpaceRelease(cs);
 
     NSDictionary *attrs = @{
         (__bridge id)kCTFontAttributeName: (__bridge id)font,
@@ -558,7 +610,6 @@ Java_android_graphics_Canvas_nDrawText(JNIEnv *env, jclass clazz, jstring jtext,
     CFRelease(line);
     CFRelease(attrStr);
     CGColorRelease(cgColor);
-    CFRelease(font);
 }
 
 FCL_JNI_EXPORT jfloat JNICALL
@@ -568,14 +619,14 @@ Java_android_graphics_Canvas_nMeasureTextWidth(JNIEnv *env, jclass clazz, jstrin
     const char *utf = env->GetStringUTFChars(jtext, NULL);
     NSString *str = utf ? [NSString stringWithUTF8String:utf] : @"";
     if (utf) env->ReleaseStringUTFChars(jtext, utf);
-    CTFontRef font = createThreadSafeCTFont(textSize, bold != JNI_FALSE);
+    CTFontRef font = getCachedCTFont(textSize, bold != JNI_FALSE);
+    if (!font) return 0;
     NSDictionary *attrs = @{ (__bridge id)kCTFontAttributeName: (__bridge id)font };
     CFAttributedStringRef attrStr = CFAttributedStringCreate(kCFAllocatorDefault, (__bridge CFStringRef)str, (__bridge CFDictionaryRef)attrs);
     CTLineRef line = CTLineCreateWithAttributedString(attrStr);
     double w = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
     CFRelease(line);
     CFRelease(attrStr);
-    CFRelease(font);
     return (jfloat)ceil(w);
 }
 
