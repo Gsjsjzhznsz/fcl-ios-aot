@@ -1,4 +1,3 @@
-#pragma once
 #import <UIKit/UIKit.h>
 
 NS_ASSUME_NONNULL_BEGIN
@@ -15,5 +14,13 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)appendBootLogLine:(NSString *)line;
 
 @end
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+void fcl_register_all_jni_natives(void *jniEnvPtr);
+#ifdef __cplusplus
+}
+#endif
 
 NS_ASSUME_NONNULL_END

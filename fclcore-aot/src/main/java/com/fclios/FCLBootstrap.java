@@ -19,18 +19,6 @@ import java.util.concurrent.CountDownLatch;
  * Real in-process OpenJDK 17 Android UI runtime for Fold Craft Launcher on iOS (Zero DEX).
  */
 public final class FCLBootstrap {
-    static {
-        // Bind the already-loaded iOS FCLiOS executable into HotSpot's JNI NativeLibraries table
-        // so all Java_android_graphics_Canvas_* / ViewRootImpl_* / UIKitNativeBridge_* resolve!
-        String execPath = System.getProperty("fcl.ios.exec", "");
-        if (execPath != null && !execPath.isEmpty()) {
-            try {
-                System.load(execPath);
-            } catch (Throwable t) {
-                System.err.println("[FCLBootstrap] System.load(" + execPath + ") warning: " + t);
-            }
-        }
-    }
 
     private static final String[][] RENDERERS = {
         {"NGGL4ES", "Krypton Wrapper (NG-GL4ES)", "OpenGL ES", "libng_gl4es / ANGLE"},

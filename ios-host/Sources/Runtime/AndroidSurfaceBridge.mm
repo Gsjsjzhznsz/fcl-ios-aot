@@ -615,3 +615,70 @@ Java_android_graphics_Canvas_nDrawDrawable(JNIEnv *env, jclass clazz, jstring jn
     CGContextDrawImage(gCanvasCtx, CGRectMake(0, 0, dst.size.width, dst.size.height), cgImg);
     CGContextRestoreGState(gCanvasCtx);
 }
+
+// Forward declarations for UIKitNativeBridge JNI exports
+extern "C" {
+jlong JNICALL Java_android_ios_UIKitNativeBridge_nGetRootContainerHandle(JNIEnv *, jclass);
+jlong JNICALL Java_android_ios_UIKitNativeBridge_nCreateView(JNIEnv *, jclass, jint);
+void JNICALL Java_android_ios_UIKitNativeBridge_nAddSubview(JNIEnv *, jclass, jlong, jlong);
+void JNICALL Java_android_ios_UIKitNativeBridge_nRemoveFromSuperview(JNIEnv *, jclass, jlong);
+void JNICALL Java_android_ios_UIKitNativeBridge_nSetFrame(JNIEnv *, jclass, jlong, jfloat, jfloat, jfloat, jfloat);
+void JNICALL Java_android_ios_UIKitNativeBridge_nSetBackgroundColor(JNIEnv *, jclass, jlong, jint);
+void JNICALL Java_android_ios_UIKitNativeBridge_nSetText(JNIEnv *, jclass, jlong, jstring);
+void JNICALL Java_android_ios_UIKitNativeBridge_nSetVisibility(JNIEnv *, jclass, jlong, jboolean);
+void JNICALL Java_android_ios_UIKitNativeBridge_nBindClickCallback(JNIEnv *, jclass, jlong, jint);
+jboolean JNICALL Java_android_ios_UIKitNativeBridge_nPrepareGraphicsBackend(JNIEnv *, jclass, jint);
+void JNICALL Java_android_ios_UIKitNativeBridge_nLog(JNIEnv *, jclass, jstring, jstring);
+}
+
+extern "C" void fcl_register_all_jni_natives(void *jniEnvPtr) {
+    JNIEnv *env = (JNIEnv *)jniEnvPtr;
+    if (!env) return;
+
+    jclass vrCls = env->FindClass("android/view/ViewRootImpl");
+    if (vrCls) {
+        JNINativeMethod vrMethods[] = {
+            {(char *)"nRegisterNativeCallbacks", (char *)"()V", (void *)&Java_android_view_ViewRootImpl_nRegisterNativeCallbacks},
+            {(char *)"nGetResourceRootPath", (char *)"()Ljava/lang/String;", (void *)&Java_android_view_ViewRootImpl_nGetResourceRootPath},
+        };
+        env->RegisterNatives(vrCls, vrMethods, (jint)(sizeof(vrMethods) / sizeof(vrMethods[0])));
+        env->DeleteLocalRef(vrCls);
+    }
+
+    jclass cvCls = env->FindClass("android/graphics/Canvas");
+    if (cvCls) {
+        JNINativeMethod cvMethods[] = {
+            {(char *)"nBeginFrame", (char *)"(IIF)V", (void *)&Java_android_graphics_Canvas_nBeginFrame},
+            {(char *)"nEndFrame", (char *)"()V", (void *)&Java_android_graphics_Canvas_nEndFrame},
+            {(char *)"nSave", (char *)"()V", (void *)&Java_android_graphics_Canvas_nSave},
+            {(char *)"nRestore", (char *)"()V", (void *)&Java_android_graphics_Canvas_nRestore},
+            {(char *)"nTranslate", (char *)"(FF)V", (void *)&Java_android_graphics_Canvas_nTranslate},
+            {(char *)"nClipRect", (char *)"(FFFF)V", (void *)&Java_android_graphics_Canvas_nClipRect},
+            {(char *)"nDrawRoundRect", (char *)"(FFFFFFIZF)V", (void *)&Java_android_graphics_Canvas_nDrawRoundRect},
+            {(char *)"nDrawText", (char *)"(Ljava/lang/String;FFFFIZI)V", (void *)&Java_android_graphics_Canvas_nDrawText},
+            {(char *)"nMeasureTextWidth", (char *)"(Ljava/lang/String;FZ)F", (void *)&Java_android_graphics_Canvas_nMeasureTextWidth},
+            {(char *)"nDrawDrawable", (char *)"(Ljava/lang/String;FFFFII)V", (void *)&Java_android_graphics_Canvas_nDrawDrawable},
+        };
+        env->RegisterNatives(cvCls, cvMethods, (jint)(sizeof(cvMethods) / sizeof(cvMethods[0])));
+        env->DeleteLocalRef(cvCls);
+    }
+
+    jclass uiCls = env->FindClass("android/ios/UIKitNativeBridge");
+    if (uiCls) {
+        JNINativeMethod uiMethods[] = {
+            {(char *)"nGetRootContainerHandle", (char *)"()J", (void *)&Java_android_ios_UIKitNativeBridge_nGetRootContainerHandle},
+            {(char *)"nCreateView", (char *)"(I)J", (void *)&Java_android_ios_UIKitNativeBridge_nCreateView},
+            {(char *)"nAddSubview", (char *)"(JJ)V", (void *)&Java_android_ios_UIKitNativeBridge_nAddSubview},
+            {(char *)"nRemoveFromSuperview", (char *)"(J)V", (void *)&Java_android_ios_UIKitNativeBridge_nRemoveFromSuperview},
+            {(char *)"nSetFrame", (char *)"(JFFFF)V", (void *)&Java_android_ios_UIKitNativeBridge_nSetFrame},
+            {(char *)"nSetBackgroundColor", (char *)"(JI)V", (void *)&Java_android_ios_UIKitNativeBridge_nSetBackgroundColor},
+            {(char *)"nSetText", (char *)"(JLjava/lang/String;)V", (void *)&Java_android_ios_UIKitNativeBridge_nSetText},
+            {(char *)"nSetVisibility", (char *)"(JZ)V", (void *)&Java_android_ios_UIKitNativeBridge_nSetVisibility},
+            {(char *)"nBindClickCallback", (char *)"(JI)V", (void *)&Java_android_ios_UIKitNativeBridge_nBindClickCallback},
+            {(char *)"nPrepareGraphicsBackend", (char *)"(I)Z", (void *)&Java_android_ios_UIKitNativeBridge_nPrepareGraphicsBackend},
+            {(char *)"nLog", (char *)"(Ljava/lang/String;Ljava/lang/String;)V", (void *)&Java_android_ios_UIKitNativeBridge_nLog},
+        };
+        env->RegisterNatives(uiCls, uiMethods, (jint)(sizeof(uiMethods) / sizeof(uiMethods[0])));
+        env->DeleteLocalRef(uiCls);
+    }
+}
