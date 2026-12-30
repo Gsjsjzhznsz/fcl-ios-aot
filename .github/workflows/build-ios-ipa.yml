@@ -39,12 +39,12 @@ jobs:
           gradle --version || brew install gradle
           gradle fatJar
 
-      - name: Download & stage prebuilt iOS arm64 runtimes (OpenJDK + ANGLE + MoltenVK + GL4ES)
+      - name: Download & stage prebuilt iOS arm64 runtimes (TXM OpenJDK 17 + ANGLE + MoltenVK + GL4ES)
         run: |
           set -euo pipefail
           mkdir -p ios-host/Frameworks ios-host/Resources/java_runtimes /tmp/ios-runtimes
 
-          echo "==> Fetching PojavLauncher iOS v2.2 prebuilt OpenJDK + MetalANGLE + GL4ES/OpenAL..."
+          echo "==> Fetching PojavLauncher iOS v2.2 MetalANGLE + GL4ES/OpenAL Frameworks..."
           curl -fSL -o /tmp/ios-runtimes/pojav-ios.ipa \
             https://github.com/PojavLauncherTeam/PojavLauncher_iOS/releases/download/v2.2/net.kdt.pojavlauncher-2.2-ios.ipa
           unzip -q /tmp/ios-runtimes/pojav-ios.ipa -d /tmp/ios-runtimes/pojav
@@ -53,9 +53,21 @@ jobs:
           if [ -d "$POJAV_APP/Frameworks" ]; then
             cp -R "$POJAV_APP/Frameworks/"* ios-host/Frameworks/ || true
           fi
-          if [ -d "$POJAV_APP/java_runtimes" ]; then
-            cp -R "$POJAV_APP/java_runtimes/"* ios-host/Resources/java_runtimes/ || true
-          fi
+
+          echo "==> Fetching TXM-compatible OpenJDK 17 (iOS 26/27 MirrorMappedCodeCache) from AngelAuraMC..."
+          curl -fSL -o /tmp/ios-runtimes/jre17-ios-aarch64.zip \
+            https://assets.angelauramc.dev/openjdk/ios-arm64/jre17-ios-aarch64.zip
+          mkdir -p /tmp/ios-runtimes/jre17-extract ios-host/Resources/java_runtimes/java-17-openjdk
+          unzip -q /tmp/ios-runtimes/jre17-ios-aarch64.zip -d /tmp/ios-runtimes/jre17-extract
+          JRE17_TAR=$(find /tmp/ios-runtimes/jre17-extract -name "*.tar.xz" | head -n 1)
+          tar -xf "$JRE17_TAR" -C ios-host/Resources/java_runtimes/java-17-openjdk
+          rm -rf ios-host/Resources/java_runtimes/java-17-openjdk/{ASSEMBLY_EXCEPTION,include,legal,LICENSE,man,THIRD_PARTY_README,jmods}
+
+          echo "==> Fetching UniversalJIT26 scripts for iOS 26/27 TXM StikDebug..."
+          curl -fSL -o ios-host/Resources/UniversalJIT26.js \
+            https://raw.githubusercontent.com/AngelAuraMC/Amethyst-iOS/main/Natives/resources/UniversalJIT26.js
+          curl -fSL -o ios-host/Resources/UniversalJIT26Extension.js \
+            https://raw.githubusercontent.com/AngelAuraMC/Amethyst-iOS/main/Natives/resources/UniversalJIT26Extension.js
 
           echo "==> Fetching latest KhronosGroup MoltenVK v1.4.2 (iOS)..."
           curl -fSL -o /tmp/ios-runtimes/MoltenVK-ios.tar \
@@ -101,6 +113,8 @@ jobs:
           mkdir -p dist/Payload/FCLiOS.app/Frameworks dist/Payload/FCLiOS.app/java_runtimes
           cp -R ios-host/Frameworks/* dist/Payload/FCLiOS.app/Frameworks/ || true
           cp -R ios-host/Resources/java_runtimes/* dist/Payload/FCLiOS.app/java_runtimes/ || true
+          cp ios-host/Resources/UniversalJIT26.js dist/Payload/FCLiOS.app/
+          cp ios-host/Resources/UniversalJIT26Extension.js dist/Payload/FCLiOS.app/
           if [ -f ios-host/Resources/fclcore-all.jar ]; then
             cp ios-host/Resources/fclcore-all.jar dist/Payload/FCLiOS.app/
           fi

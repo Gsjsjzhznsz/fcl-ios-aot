@@ -3,12 +3,14 @@
 #import "AndroidSurfaceBridge.h"
 #include <dlfcn.h>
 #include <jni.h>
+#include <mach/mach.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <unistd.h>
 
 typedef jint (*JNI_CreateJavaVM_func)(JavaVM **pvm, void **penv, void *args);
@@ -19,6 +21,34 @@ typedef struct {
     char **options;
     char *mainClass;
 } JVMCreateArgs;
+
+#if defined(__arm64__)
+__attribute__((noinline, optnone, naked))
+static void *JIT26CreateRegionLegacy(size_t len) {
+    __asm__ volatile(
+        "brk #0x69\n"
+        "ret\n"
+    );
+}
+
+__attribute__((noinline, optnone, naked))
+static void BreakSendJITScript(const char *script, size_t len) {
+    __asm__ volatile(
+        "mov x16, #2\n"
+        "brk #0xf00d\n"
+        "ret\n"
+    );
+}
+
+__attribute__((noinline, optnone, naked))
+static void JIT26SetDetachAfterFirstBr(BOOL value) {
+    __asm__ volatile(
+        "mov x16, #3\n"
+        "brk #0xf00d\n"
+        "ret\n"
+    );
+}
+#endif
 
 static void startStdioCapturePipe(void) {
     static dispatch_once_t onceToken;
@@ -48,11 +78,84 @@ static void startStdioCapturePipe(void) {
     });
 }
 
+static BOOL prepareTXMJITIfNeeded(NSError **error) {
+    if (@available(iOS 26.0, *)) {
+#if defined(__arm64__)
+        NSString *bundlePath = [[NSBundle mainBundle] bundlePath];
+        NSString *universalScriptPath = [bundlePath stringByAppendingPathComponent:@"UniversalJIT26.js"];
+        NSString *extensionScriptPath = [bundlePath stringByAppendingPathComponent:@"UniversalJIT26Extension.js"];
+        NSString *lcAppInfoPath = [bundlePath stringByAppendingPathComponent:@"LCAppInfo.plist"];
+
+        // In LiveContainer, automatically install UniversalJIT26.js into LCAppInfo.plist if not yet set
+        if ([[NSFileManager defaultManager] fileExistsAtPath:lcAppInfoPath] &&
+            [[NSFileManager defaultManager] fileExistsAtPath:universalScriptPath]) {
+            NSMutableDictionary *lcAppInfo = [NSMutableDictionary dictionaryWithContentsOfFile:lcAppInfoPath];
+            NSData *scriptData = [NSData dataWithContentsOfFile:universalScriptPath];
+            NSString *expectedB64 = [scriptData base64EncodedStringWithOptions:0];
+            NSString *currentB64 = lcAppInfo[@"jitLaunchScriptJs"];
+            if (lcAppInfo && expectedB64.length > 0 && ![currentB64 isEqualToString:expectedB64]) {
+                lcAppInfo[@"jitLaunchScriptJs"] = expectedB64;
+                if ([lcAppInfo writeToFile:lcAppInfoPath atomically:YES]) {
+                    NSString *msg = @"已自动将 iOS 26/27 TXM UniversalJIT26.js 写入 LiveContainer (LCAppInfo.plist)。请完全关闭并重新启动 FCLiOS 以使 TXM JIT 脚本生效。";
+                    [[FCLAndroidSurfaceView sharedSurface] appendBootLogLine:msg];
+                    if (error) {
+                        *error = [NSError errorWithDomain:@"FCLInProcessJVM"
+                                                     code:2026
+                                                 userInfo:@{NSLocalizedDescriptionKey: msg}];
+                    }
+                    return NO;
+                }
+            }
+        }
+
+        // Probe UniversalJIT26 debugger script via brk #0x69
+        if (getppid() != 1) {
+            [[FCLAndroidSurfaceView sharedSurface] appendBootLogLine:@"[TXM] 正在与 StikDebug UniversalJIT26 握手..."];
+            void *probe = JIT26CreateRegionLegacy((size_t)getpagesize());
+            if ((uint32_t)(uintptr_t)probe == 0x690000E0) {
+                NSString *extScript = [NSString stringWithContentsOfFile:extensionScriptPath
+                                                                encoding:NSUTF8StringEncoding
+                                                                   error:nil];
+                if (extScript.length > 0) {
+                    BreakSendJITScript(extScript.UTF8String, (size_t)extScript.length);
+                    JIT26SetDetachAfterFirstBr(YES);
+                    [[FCLAndroidSurfaceView sharedSurface] appendBootLogLine:@"[TXM] UniversalJIT26 扩展脚本已注入"];
+                }
+                // Let HotSpot handle EXC_BAD_ACCESS directly without debugger stalls
+                task_set_exception_ports(mach_task_self(), EXC_MASK_BAD_ACCESS, 0, EXCEPTION_DEFAULT, MACHINE_THREAD_STATE);
+            } else {
+                if (probe && probe != MAP_FAILED) {
+                    munmap(probe, (size_t)getpagesize());
+                }
+                NSString *msg = @"未检测到 StikDebug UniversalJIT26 脚本。请在 StikDebug 中为 FCLiOS / LiveContainer 指定 UniversalJIT26.js (或 Amethyst-MeloNX.js) 后重启。";
+                [[FCLAndroidSurfaceView sharedSurface] appendBootLogLine:msg];
+                if (error) {
+                    *error = [NSError errorWithDomain:@"FCLInProcessJVM"
+                                                 code:2027
+                                             userInfo:@{NSLocalizedDescriptionKey: msg}];
+                }
+                return NO;
+            }
+        } else {
+            // Detached debugger on iOS 26/27 TXM cannot allocate mirrored JIT regions
+            NSString *msg = @"iOS 26/27 TXM 设备需要通过 StikDebug (带 UniversalJIT26 脚本) 保持调试器附加启动。";
+            [[FCLAndroidSurfaceView sharedSurface] appendBootLogLine:msg];
+            if (error) {
+                *error = [NSError errorWithDomain:@"FCLInProcessJVM"
+                                             code:2028
+                                         userInfo:@{NSLocalizedDescriptionKey: msg}];
+            }
+            return NO;
+        }
+#endif
+    }
+    return YES;
+}
+
 static void *jvm_thread_entry(void *ctx) {
     JVMCreateArgs *args = (JVMCreateArgs *)ctx;
     [[FCLAndroidSurfaceView sharedSurface] appendBootLogLine:@"[JVM] 重置信号处理并调用 JNI_CreateJavaVM..."];
 
-    // Reset signal handlers so HotSpot can install its own cleanly
     signal(SIGSEGV, SIG_DFL);
     signal(SIGPIPE, SIG_DFL);
     signal(SIGBUS, SIG_DFL);
@@ -163,6 +266,10 @@ static NSString *locateJvmDylib(NSString *javaHome) {
         return NO;
     }
 
+    if (!prepareTXMJITIfNeeded(error)) {
+        return NO;
+    }
+
     [[FCLAndroidSurfaceView sharedSurface] appendBootLogLine:@"[1/3] 正在定位 libjvm.dylib..."];
     NSString *jvmPath = locateJvmDylib(javaHome);
     if (!jvmPath) {
@@ -213,11 +320,13 @@ static NSString *locateJvmDylib(NSString *javaHome) {
         return NO;
     }
 
-    // Build HotSpot JNI_CreateJavaVM options directly (bypasses libjli execv/main re-entry!)
     NSMutableArray<NSString *> *opts = [NSMutableArray array];
     [opts addObject:@"-XX:+UnlockExperimentalVMOptions"];
     [opts addObject:@"-XX:+DisablePrimordialThreadGuardPages"];
     [opts addObject:@"-XX:-UseCompressedClassPointers"];
+    if (@available(iOS 26.0, *)) {
+        [opts addObject:@"-XX:+MirrorMappedCodeCache"];
+    }
     [opts addObject:[NSString stringWithFormat:@"-Djava.home=%@", resolvedHome]];
     [opts addObject:@"-Djava.awt.headless=true"];
 
