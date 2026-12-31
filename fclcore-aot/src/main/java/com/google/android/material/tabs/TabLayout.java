@@ -38,9 +38,25 @@ public class TabLayout extends android.widget.TabLayout {
     private final List<OnTabSelectedListener> listeners = new ArrayList<>();
     private int selectedPos = 0;
 
-    public TabLayout(Context context) { super(context); }
-    public TabLayout(Context context, AttributeSet attrs) { super(context, attrs); }
-    public TabLayout(Context context, AttributeSet attrs, int defStyleAttr) { super(context, attrs); }
+    public TabLayout(Context context) { super(context); initBridge(); }
+    public TabLayout(Context context, AttributeSet attrs) { super(context, attrs); initBridge(); }
+    public TabLayout(Context context, AttributeSet attrs, int defStyleAttr) { super(context, attrs, defStyleAttr); initBridge(); }
+
+    private void initBridge() {
+        setOnTabSelectedListener(idx -> {
+            Tab t = getTabAt(idx);
+            if (t != null) selectTab(t);
+        });
+    }
+
+    @Override
+    public void addTab(String title, String iconDrawableName) {
+        super.addTab(title, iconDrawableName);
+        Tab t = newTab();
+        t.setText(title);
+        t.position = tabs.size();
+        tabs.add(t);
+    }
 
     public Tab newTab() {
         Tab t = new Tab();
@@ -48,35 +64,51 @@ public class TabLayout extends android.widget.TabLayout {
         return t;
     }
     public void addTab(Tab tab) {
+        if (tab == null) return;
         tab.position = tabs.size();
         tab.parent = this;
         tabs.add(tab);
-        
+        if (super.getTabCount() < tabs.size()) {
+            super.addTab(tab.text != null ? tab.text.toString() : "", null);
+        }
     }
     public void addTab(Tab tab, boolean setSelected) {
         addTab(tab);
         if (setSelected) selectTab(tab);
     }
     public void removeAllTabs() { tabs.clear(); selectedPos = 0; }
-    public int getTabCount() { return tabs.size(); }
-    public Tab getTabAt(int index) { return (index >= 0 && index < tabs.size()) ? tabs.get(index) : null; }
+    @Override
+    public int getTabCount() { return Math.max(tabs.size(), super.getTabCount()); }
+    public Tab getTabAt(int index) {
+        int total = getTabCount();
+        while (tabs.size() < total) {
+            Tab t = newTab();
+            t.position = tabs.size();
+            tabs.add(t);
+        }
+        return (index >= 0 && index < tabs.size()) ? tabs.get(index) : null;
+    }
+    @Override
     public int getSelectedTabPosition() { return selectedPos; }
     public void selectTab(Tab tab) {
         if (tab == null) return;
         Tab prev = getTabAt(selectedPos);
+        if (prev != null && prev == tab && selectedPos == tab.position) {
+            super.selectTab(tab.position, false);
+            for (OnTabSelectedListener l : new ArrayList<>(listeners)) l.onTabReselected(tab);
+            return;
+        }
         if (prev != null && prev != tab) {
-            for (OnTabSelectedListener l : listeners) l.onTabUnselected(prev);
+            for (OnTabSelectedListener l : new ArrayList<>(listeners)) l.onTabUnselected(prev);
         }
         selectedPos = tab.position;
+        super.selectTab(tab.position, false);
         invalidate();
-        for (OnTabSelectedListener l : listeners) l.onTabSelected(tab);
+        for (OnTabSelectedListener l : new ArrayList<>(listeners)) l.onTabSelected(tab);
     }
     public void addOnTabSelectedListener(OnTabSelectedListener l) {
-        listeners.add(l);
-        setOnTabSelectedListener(idx -> {
-            Tab t = getTabAt(idx);
-            if (t != null) selectTab(t);
-        });
+        if (l != null && !listeners.contains(l)) listeners.add(l);
+        initBridge();
     }
     public void removeOnTabSelectedListener(OnTabSelectedListener l) { listeners.remove(l); }
     public void setTabTextColors(int normalColor, int selectedColor) {}
@@ -85,13 +117,7 @@ public class TabLayout extends android.widget.TabLayout {
     public void setTabRippleColor(ColorStateList color) {}
     public void setTabMode(int mode) {}
     public void setTabGravity(int gravity) {}
-
-
     public void setTabIconTint(android.content.res.ColorStateList tint) {}
     public android.content.res.ColorStateList getTabIconTint() { return null; }
-
-
-
     public void setScrollPosition(int position, float positionOffset, boolean updateSelectedText) {}
-
 }

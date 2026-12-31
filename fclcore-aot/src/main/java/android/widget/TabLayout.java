@@ -112,9 +112,21 @@ public class TabLayout extends LinearLayout {
         @Override
         protected void onDraw(Canvas canvas) {
             int w = getWidth(), h = getHeight();
-            int color = active ? 0xFF4E77C1 : 0xFF3A3A3A;
+            boolean hasSolidBg = backgroundColor != 0 && ((backgroundColor >>> 24) & 0xFF) > 140;
+            int color;
             if (active) {
-                canvas.drawRoundRect(3, 2, w - 3, h - 4, 7f, 7f, 0x227797CF);
+                if (hasSolidBg) {
+                    int r = (backgroundColor >> 16) & 0xFF;
+                    int g = (backgroundColor >> 8) & 0xFF;
+                    int b = backgroundColor & 0xFF;
+                    double lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0;
+                    color = lum < 0.62 ? 0xFFFFFFFF : 0xFF1F3B6D;
+                } else {
+                    color = 0xFF2B579A;
+                    canvas.drawRoundRect(3, 2, w - 3, h - 4, 7f, 7f, 0x267797CF);
+                }
+            } else {
+                color = 0xFF333333;
             }
             float textW = Canvas.measureTextWidth(title, 12.5f, active);
             boolean hasIcon = iconName != null && !iconName.isEmpty();
