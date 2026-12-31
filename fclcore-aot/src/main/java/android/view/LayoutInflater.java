@@ -364,7 +364,7 @@ public final class LayoutInflater {
             view.setBorder(0x1A000000, 0.8f);
             return true;
         }
-        if ("bg_item_rounded".equals(name)) {
+        if (name != null && name.startsWith("bg_item_rounded")) {
             view.setBackgroundColor(0xF5FFFFFF);
             view.setBackgroundCornerRadius(8f);
             view.setBorder(0x1F000000, 0.8f);
