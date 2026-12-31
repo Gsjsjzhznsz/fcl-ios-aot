@@ -408,6 +408,7 @@ public class View {
     public void setFocusable(int focusable) { this.focusable = focusable != 0; }
     public void setFocusableInTouchMode(boolean focusableInTouchMode) { this.focusable = focusableInTouchMode; }
     public boolean isFocusable() { return focusable; }
+    public int getFocusable() { return focusable ? FOCUSABLE : NOT_FOCUSABLE; }
     public boolean isFocused() { return focused; }
     public boolean hasFocus() { return focused; }
     public boolean requestFocus() { this.focused = true; if (onFocusChangeListener != null) onFocusChangeListener.onFocusChange(this, true); return true; }
