@@ -80,9 +80,37 @@ public class View {
     public int getPaddingRight() { return paddingRight; }
     public int getPaddingBottom() { return paddingBottom; }
 
-    public void setBackgroundColor(int argb) { this.backgroundColor = argb; invalidate(); }
-    public void setBackgroundCornerRadius(float r) { this.backgroundCornerRadius = r; invalidate(); }
-    public void setBorder(int argb, float width) { this.borderColor = argb; this.borderWidth = width; invalidate(); }
+    private android.graphics.drawable.GradientDrawable ensureGradientBackground() {
+        if (this.backgroundDrawable instanceof android.graphics.drawable.GradientDrawable) {
+            return (android.graphics.drawable.GradientDrawable) this.backgroundDrawable;
+        }
+        android.graphics.drawable.GradientDrawable gd = new android.graphics.drawable.GradientDrawable();
+        if (this.backgroundColor != 0) gd.setColor(this.backgroundColor);
+        if (this.backgroundCornerRadius > 0) gd.setCornerRadius(this.backgroundCornerRadius);
+        if (this.borderColor != 0 && this.borderWidth > 0) gd.setStroke(Math.max(1, Math.round(this.borderWidth)), this.borderColor);
+        this.backgroundDrawable = gd;
+        return gd;
+    }
+    public void setBackgroundColor(int argb) {
+        this.backgroundColor = argb;
+        ensureGradientBackground().setColor(argb);
+        invalidate();
+    }
+    public void setBackgroundCornerRadius(float r) {
+        this.backgroundCornerRadius = r;
+        if (this.backgroundDrawable instanceof android.graphics.drawable.GradientDrawable) {
+            ((android.graphics.drawable.GradientDrawable) this.backgroundDrawable).setCornerRadius(r);
+        }
+        invalidate();
+    }
+    public void setBorder(int argb, float width) {
+        this.borderColor = argb;
+        this.borderWidth = width;
+        if (this.backgroundDrawable instanceof android.graphics.drawable.GradientDrawable) {
+            ((android.graphics.drawable.GradientDrawable) this.backgroundDrawable).setStroke(Math.max(1, Math.round(width)), argb);
+        }
+        invalidate();
+    }
     public void setBackgroundDrawableName(String name) { this.backgroundDrawableName = name; invalidate(); }
 
     public void setVisibility(int v) { this.visibility = v; requestLayout(); }

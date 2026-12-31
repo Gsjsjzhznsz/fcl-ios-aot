@@ -39,6 +39,16 @@ jobs:
           gradle --version || brew install gradle
           gradle fatJar
 
+      - name: Run OpenJDK 17 UI & Touch Simulator Smoke Test
+        if: ${{ github.event.inputs.skip_aot_build != 'true' }}
+        run: |
+          set -euo pipefail
+          LIBJVM=$(find "$JAVA_HOME" -name "libjvm.dylib" | head -n 1)
+          echo "Using libjvm: $LIBJVM"
+          clang -O2 scripts/fcl_sim_test.c -o /tmp/fcl_sim_test
+          rm -rf /tmp/fcl_ci_sim_data
+          /tmp/fcl_sim_test "$LIBJVM" fclcore-aot/build/libs/fclcore-all-0.1.0.jar build/fcl-res
+
       - name: Download & stage prebuilt iOS arm64 runtimes (TXM OpenJDK 17 + ANGLE + MoltenVK + GL4ES)
         run: |
           set -euo pipefail

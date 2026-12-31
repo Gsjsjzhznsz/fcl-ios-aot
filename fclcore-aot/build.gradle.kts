@@ -35,6 +35,9 @@ sourceSets {
             srcDir("src/main/java")
             srcDir("../build/extracted-fclcore/src/main/java")
         }
+        resources {
+            srcDir("../build/extracted-fclcore/src/main/resources")
+        }
     }
 }
 

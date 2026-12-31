@@ -24,6 +24,8 @@ public class GradientDrawable extends Drawable {
     public void setColor(int argb) { this.color = argb; invalidateSelf(); }
     public void setColor(ColorStateList csl) { if (csl != null) this.color = csl.getDefaultColor(); invalidateSelf(); }
     public int getColorValue() { return color; }
+    @Override public void setTint(int tintColor) { super.setTint(tintColor); this.color = tintColor; invalidateSelf(); }
+    @Override public void setTintList(ColorStateList tint) { super.setTintList(tint); if (tint != null) this.color = tint.getDefaultColor(); invalidateSelf(); }
     public void setStroke(int width, int color) { this.strokeWidth = width; this.strokeColor = color; invalidateSelf(); }
     public void setStroke(int width, ColorStateList csl) { this.strokeWidth = width; if (csl != null) this.strokeColor = csl.getDefaultColor(); invalidateSelf(); }
     public void setCornerRadius(float radius) { this.mCornerRadius = radius; invalidateSelf(); }
@@ -43,7 +45,5 @@ public class GradientDrawable extends Drawable {
         }
     }
 
-
     public int getShape() { return shape; }
-
 }

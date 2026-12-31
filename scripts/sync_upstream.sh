@@ -98,6 +98,16 @@ for sub in layout drawable anim mipmap mipmap-anydpi-v26 mipmap-hdpi mipmap-mdpi
   fi
 done
 echo "    Extracted FCL UI resources to: $RES_OUT_DIR"
+ASSETS_OUT_DIR="$ROOT_DIR/build/extracted-fclcore/src/main/resources/assets"
+rm -rf "$ASSETS_OUT_DIR"
+mkdir -p "$ASSETS_OUT_DIR"
+if [ -d "$UPSTREAM_DIR/FCL/src/main/assets" ]; then
+  for item in controllers legal img game addon options.txt microsoft_auth.html; do
+    if [ -e "$UPSTREAM_DIR/FCL/src/main/assets/$item" ]; then
+      cp -R "$UPSTREAM_DIR/FCL/src/main/assets/$item" "$ASSETS_OUT_DIR/$item"
+    fi
+  done
+fi
 python3 "$ROOT_DIR/scripts/generate_r_java.py" "$RES_OUT_DIR" "$EXTRACT_DIR"
 
 echo "==> Sync & extraction complete. Upstream HEAD: $(git -C "$UPSTREAM_DIR" rev-parse --short HEAD)"
