@@ -293,7 +293,7 @@ public class View {
     protected float rotation = 0f, elevation = 0f;
     protected float pivotX = 0f, pivotY = 0f;
     protected boolean enabled = true;
-    protected boolean focusable = false;
+    private boolean mFocusable = false;
     protected boolean focused = false;
     protected boolean activated = false;
     protected boolean longClickable = false;
@@ -404,11 +404,11 @@ public class View {
     public boolean isPressed() { return pressed; }
     public void setLongClickable(boolean lc) { this.longClickable = lc; }
     public boolean isLongClickable() { return longClickable || onLongClickListener != null; }
-    public void setFocusable(boolean focusable) { this.focusable = focusable; }
-    public void setFocusable(int focusable) { this.focusable = focusable != 0; }
-    public void setFocusableInTouchMode(boolean focusableInTouchMode) { this.focusable = focusableInTouchMode; }
-    public boolean isFocusable() { return focusable; }
-    public int getFocusable() { return focusable ? FOCUSABLE : NOT_FOCUSABLE; }
+    public void setFocusable(boolean focusable) { this.mFocusable = focusable; }
+    public void setFocusable(int focusable) { this.mFocusable = focusable != 0; }
+    public void setFocusableInTouchMode(boolean focusableInTouchMode) { this.mFocusable = focusableInTouchMode; }
+    public boolean isFocusable() { return mFocusable; }
+    public int getFocusable() { return mFocusable ? FOCUSABLE : NOT_FOCUSABLE; }
     public boolean isFocused() { return focused; }
     public boolean hasFocus() { return focused; }
     public boolean requestFocus() { this.focused = true; if (onFocusChangeListener != null) onFocusChangeListener.onFocusChange(this, true); return true; }
@@ -524,7 +524,7 @@ public class View {
 
     public int getWindowVisibility() { return visibility; }
     protected void onWindowVisibilityChanged(int visibility) {}
-    public boolean isFocusableInTouchMode() { return focusable; }
+    public boolean isFocusableInTouchMode() { return mFocusable; }
     public boolean onCheckIsTextEditor() { return false; }
     public android.view.inputmethod.InputConnection onCreateInputConnection(android.view.inputmethod.EditorInfo outAttrs) { return null; }
     public android.graphics.Matrix getMatrix() { return new android.graphics.Matrix(); }

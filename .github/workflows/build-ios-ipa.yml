@@ -25,7 +25,7 @@ jobs:
           java-version: "17"
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install xcodegen
 
       - name: Sync upstream FoldCraftLauncher & apply patches
         run: |
