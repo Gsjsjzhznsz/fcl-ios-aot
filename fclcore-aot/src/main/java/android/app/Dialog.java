@@ -126,6 +126,8 @@ public class Dialog implements DialogInterface, androidx.lifecycle.LifecycleOwne
         return false;
     }
 
+    public void onWindowFocusChanged(boolean hasFocus) {}
+
     public void onBackPressed() {
         if (cancelable) cancel();
     }
