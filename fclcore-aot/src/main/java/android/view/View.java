@@ -495,7 +495,8 @@ public class View {
     public void requestPointerCapture() {}
     public void releasePointerCapture() {}
     public boolean hasPointerCapture() { return false; }
-    public void setOnCapturedPointerListener(Object listener) {}
+    public interface OnCapturedPointerListener { boolean onCapturedPointer(View view, MotionEvent event); }
+    public void setOnCapturedPointerListener(OnCapturedPointerListener listener) {}
     public void setPointerIcon(Object pointerIcon) {}
     public void setDefaultFocusHighlightEnabled(boolean enabled) {}
     public void setNestedScrollingEnabled(boolean enabled) {}
@@ -514,5 +515,32 @@ public class View {
     protected int getSuggestedMinimumHeight() { return minHeight; }
     public static int resolveSizeAndState(int size, int measureSpec, int childMeasuredState) { return resolveSize(size, measureSpec); }
     public static int combineMeasuredStates(int curState, int newState) { return curState | newState; }
+
+
+    public static final int NOT_FOCUSABLE = 0;
+    public static final int FOCUSABLE = 1;
+    public static final int FOCUSABLE_AUTO = 16;
+
+    public int getWindowVisibility() { return visibility; }
+    protected void onWindowVisibilityChanged(int visibility) {}
+    public boolean isFocusableInTouchMode() { return focusable; }
+    public boolean onCheckIsTextEditor() { return false; }
+    public android.view.inputmethod.InputConnection onCreateInputConnection(android.view.inputmethod.EditorInfo outAttrs) { return null; }
+    public android.graphics.Matrix getMatrix() { return new android.graphics.Matrix(); }
+    public void invalidate(int l, int t, int r, int b) { invalidate(); }
+    public void invalidate(android.graphics.Rect dirty) { invalidate(); }
+    public android.animation.StateListAnimator getStateListAnimator() { return null; }
+    protected void onFinishInflate() {}
+    public void getWindowVisibleDisplayFrame(android.graphics.Rect outRect) { if (outRect != null) outRect.set(0, 0, 1194, 834); }
+    protected void onVisibilityChanged(View changedView, int visibility) {}
+    public boolean isSaveEnabled() { return true; }
+    protected void onFocusChanged(boolean gainFocus, int direction, android.graphics.Rect previouslyFocusedRect) {}
+    public boolean hasWindowFocus() { return true; }
+    public View findFocus() { return focused ? this : null; }
+    public void setVerticalScrollBarEnabled(boolean b) {}
+    public void setHorizontalScrollBarEnabled(boolean b) {}
+    public void setFitsSystemWindows(boolean b) {}
+    public void requestApplyInsets() {}
+    public void computeScroll() {}
 
 }
