@@ -40,10 +40,10 @@ public class CoordinatorLayout extends FrameLayout {
             View child = getChildAt(i);
             if (child.getVisibility() == GONE || !isAppBar(child)) continue;
             ViewGroup.LayoutParams lp = child.getLayoutParams();
-            int ml = lp != null ? lp.leftMargin : 0;
-            int mt = lp != null ? lp.topMargin : 0;
-            int mr = lp != null ? lp.rightMargin : 0;
-            int mb = lp != null ? lp.bottomMargin : 0;
+            int ml = lp != null ? lp.marginLeft : 0;
+            int mt = lp != null ? lp.marginTop : 0;
+            int mr = lp != null ? lp.marginRight : 0;
+            int mb = lp != null ? lp.marginBottom : 0;
             int cw = lp != null ? lp.width : LayoutParams.MATCH_PARENT;
             int ch = lp != null ? lp.height : LayoutParams.WRAP_CONTENT;
             int wSpec = cw == LayoutParams.MATCH_PARENT
@@ -63,10 +63,10 @@ public class CoordinatorLayout extends FrameLayout {
             View child = getChildAt(i);
             if (child.getVisibility() == GONE || isAppBar(child)) continue;
             ViewGroup.LayoutParams lp = child.getLayoutParams();
-            int ml = lp != null ? lp.leftMargin : 0;
-            int mt = lp != null ? lp.topMargin : 0;
-            int mr = lp != null ? lp.rightMargin : 0;
-            int mb = lp != null ? lp.bottomMargin : 0;
+            int ml = lp != null ? lp.marginLeft : 0;
+            int mt = lp != null ? lp.marginTop : 0;
+            int mr = lp != null ? lp.marginRight : 0;
+            int mb = lp != null ? lp.marginBottom : 0;
             int cw = lp != null ? lp.width : LayoutParams.MATCH_PARENT;
             int ch = lp != null ? lp.height : LayoutParams.MATCH_PARENT;
             int wSpec = cw == LayoutParams.MATCH_PARENT
@@ -95,9 +95,9 @@ public class CoordinatorLayout extends FrameLayout {
             View child = getChildAt(i);
             if (child.getVisibility() == GONE || !isAppBar(child)) continue;
             ViewGroup.LayoutParams lp = child.getLayoutParams();
-            int ml = lp != null ? lp.leftMargin : 0;
-            int mt = lp != null ? lp.topMargin : 0;
-            int mb = lp != null ? lp.bottomMargin : 0;
+            int ml = lp != null ? lp.marginLeft : 0;
+            int mt = lp != null ? lp.marginTop : 0;
+            int mb = lp != null ? lp.marginBottom : 0;
             int cl = paddingLeft + ml;
             int ct = curTop + mt;
             child.layout(cl, ct, cl + child.getMeasuredWidth(), ct + child.getMeasuredHeight());
@@ -107,8 +107,8 @@ public class CoordinatorLayout extends FrameLayout {
             View child = getChildAt(i);
             if (child.getVisibility() == GONE || isAppBar(child)) continue;
             ViewGroup.LayoutParams lp = child.getLayoutParams();
-            int ml = lp != null ? lp.leftMargin : 0;
-            int mt = lp != null ? lp.topMargin : 0;
+            int ml = lp != null ? lp.marginLeft : 0;
+            int mt = lp != null ? lp.marginTop : 0;
             int cl = paddingLeft + ml;
             int ct = curTop + mt;
             child.layout(cl, ct, cl + child.getMeasuredWidth(), ct + child.getMeasuredHeight());
