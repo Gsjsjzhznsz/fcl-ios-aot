@@ -440,6 +440,7 @@ public class View {
     public boolean onGenericMotionEvent(MotionEvent event) { return false; }
     public boolean onKeyDown(int keyCode, KeyEvent event) { return false; }
     public boolean onKeyUp(int keyCode, KeyEvent event) { return false; }
+    public boolean onKeyPreIme(int keyCode, KeyEvent event) { return false; }
     public void onWindowFocusChanged(boolean hasWindowFocus) {}
     protected void onScrollChanged(int l, int t, int oldl, int oldt) {}
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {}
