@@ -39,7 +39,26 @@ public class Resources {
     public Theme newTheme() { return new Theme(); }
     
     public int getColor(int id, Theme theme) { return getColor(id); }
-    public android.graphics.drawable.Drawable getDrawable(int id) { return new android.graphics.drawable.ColorDrawable(0); }
+    public android.graphics.drawable.Drawable getDrawable(int id) {
+        final String name = RMap.drawableToName(id);
+        if (name != null && !name.isEmpty()) {
+            if (name.startsWith("bg_") || name.startsWith("shape_") || name.startsWith("border_") || name.contains("button")) {
+                android.graphics.drawable.GradientDrawable gd = new android.graphics.drawable.GradientDrawable();
+                gd.setCornerRadius(8f);
+                return gd;
+            }
+            return new android.graphics.drawable.Drawable() {
+                @Override
+                public void draw(android.graphics.Canvas canvas) {
+                    android.graphics.Rect b = getBounds();
+                    if (b != null && b.width() > 0 && b.height() > 0) {
+                        canvas.drawDrawable(name, b.left, b.top, b.right, b.bottom, android.graphics.Canvas.SCALE_FIT_CENTER, 0);
+                    }
+                }
+            };
+        }
+        return new android.graphics.drawable.GradientDrawable();
+    }
     public android.graphics.drawable.Drawable getDrawable(int id, Theme theme) { return getDrawable(id); }
     public String[] getStringArray(int id) { return new String[0]; }
     public int[] getIntArray(int id) { return new int[0]; }

@@ -103,6 +103,9 @@ public class ImageView extends View {
         int r = getWidth() - paddingRight;
         int b = getHeight() - paddingBottom;
         if (r <= l || b <= t) return;
+        if (selected && (getClass().getSimpleName().contains("Menu") || (stringId != null && stringId.endsWith("Menu")))) {
+            canvas.drawRoundRect(2, 2, getWidth() - 2, getHeight() - 2, 8f, 8f, 0x38FFFFFF);
+        }
         if (drawableName != null && !drawableName.isEmpty()) {
             int tint = selected ? 0xFF4E77C1 : tintColor;
             canvas.drawDrawable(drawableName, l, t, r, b, nativeScaleType, tint);

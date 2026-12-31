@@ -8,8 +8,8 @@ import java.util.Map;
 
 /**
  * Native Java ConstraintLayout implementation supporting Android MeasureSpec,
- * percent sizing, start/end/top/bottom anchors, vertical chains (left_menu),
- * and horizontal packed chains (start button icon + text).
+ * percent sizing, start/end/top/bottom anchors, horizontal & vertical bias,
+ * vertical chains (left_menu), and horizontal packed chains (start button icon + text).
  */
 public class ConstraintLayout extends ViewGroup {
 
@@ -32,7 +32,7 @@ public class ConstraintLayout extends ViewGroup {
             if (!c.getStringId().isEmpty()) byId.put(c.getStringId(), c);
         }
 
-        // Pass 1: measure children with known / wrap_content sizes first
+        // Pass 1: measure children with known / wrap_content / percent sizes first
         for (View c : children) {
             if (c.getVisibility() == GONE) continue;
             android.view.ViewGroup.LayoutParams lp = c.getLayoutParams();
@@ -78,9 +78,6 @@ public class ConstraintLayout extends ViewGroup {
             }
         }
 
-        // Compute wrap_content dimensions for this ConstraintLayout itself.
-        // Pass 0 for any non-EXACTLY axis so children anchored to parent end/bottom
-        // do not artificially stretch wrap_content cards (e.g. start button, version_card, account).
         int maxChildW = 0;
         int maxChildH = 0;
         if ("left_menu".equals(stringId)) {
@@ -178,7 +175,6 @@ public class ConstraintLayout extends ViewGroup {
         int innerW = Math.max(0, (r - l) - paddingLeft - paddingRight);
         int innerH = Math.max(0, (b - t) - paddingTop - paddingBottom);
 
-        // Special clean vertical chain layout for left_menu (matches Android ConstraintLayout vertical spread chain)
         if ("left_menu".equals(stringId)) {
             int count = 0;
             int totalH = 0;
@@ -200,7 +196,6 @@ public class ConstraintLayout extends ViewGroup {
             return;
         }
 
-        // Special packed horizontal chain for `start` button (icon_start + text_start centered together)
         if ("start".equals(stringId) && children.size() == 2) {
             View icon = children.get(0);
             View text = children.get(1);
@@ -228,10 +223,9 @@ public class ConstraintLayout extends ViewGroup {
         }
     }
 
-    /** Iterative constraint solver (3 passes resolves all sibling dependencies cleanly). */
     private int[][] solvePositions(int innerW, int innerH, Map<String, View> byId) {
         int n = children.size();
-        int[][] r = new int[n][4]; // [left, top, right, bottom] relative to padding
+        int[][] r = new int[n][4];
         Map<String, Integer> idxById = new HashMap<>();
         for (int i = 0; i < n; i++) {
             View c = children.get(i);
@@ -253,7 +247,6 @@ public class ConstraintLayout extends ViewGroup {
                 int cw = c.getMeasuredWidth();
                 int ch = c.getMeasuredHeight();
 
-                // Horizontal
                 Integer leftAnchor = null;
                 Integer rightAnchor = null;
                 if ("parent".equals(lp.startToStartOf)) leftAnchor = lp.marginLeft;
@@ -296,7 +289,6 @@ public class ConstraintLayout extends ViewGroup {
                     r[i][2] = r[i][0] + cw;
                 }
 
-                // Vertical
                 Integer topAnchor = null;
                 Integer bottomAnchor = null;
                 if ("parent".equals(lp.topToTopOf)) topAnchor = lp.marginTop;
@@ -325,7 +317,7 @@ public class ConstraintLayout extends ViewGroup {
                         r[i][3] = Math.max(topAnchor, bottomAnchor);
                     } else {
                         int space = Math.max(0, (bottomAnchor - topAnchor) - ch);
-                        r[i][1] = topAnchor + space / 2;
+                        r[i][1] = topAnchor + (int) (space * lp.verticalBias);
                         r[i][3] = r[i][1] + ch;
                     }
                 } else if (topAnchor != null) {
@@ -343,14 +335,12 @@ public class ConstraintLayout extends ViewGroup {
         return r;
     }
 
-
     public static class LayoutParams extends ViewGroup.MarginLayoutParams {
         public static final int PARENT_ID = 0;
         public static final int UNSET = -1;
         public int leftToLeft = UNSET, leftToRight = UNSET, rightToLeft = UNSET, rightToRight = UNSET;
         public int topToTop = UNSET, topToBottom = UNSET, bottomToTop = UNSET, bottomToBottom = UNSET;
         public int startToStart = UNSET, startToEnd = UNSET, endToStart = UNSET, endToEnd = UNSET;
-        public float horizontalBias = 0.5f, verticalBias = 0.5f;
         public float matchConstraintPercentWidth = 1f, matchConstraintPercentHeight = 1f;
         public String dimensionRatio;
         public LayoutParams(int w, int h) { super(w, h); }
@@ -358,5 +348,4 @@ public class ConstraintLayout extends ViewGroup {
     }
     public ConstraintLayout(Context context, android.util.AttributeSet attrs) { super(context, attrs); }
     public ConstraintLayout(Context context, android.util.AttributeSet attrs, int defStyleAttr) { super(context, attrs, defStyleAttr); }
-
 }

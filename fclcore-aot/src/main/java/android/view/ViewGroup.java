@@ -14,11 +14,13 @@ public class ViewGroup extends View {
         public int height;
         public int marginLeft, marginTop, marginRight, marginBottom;
         public float weight = 0f;
+        public int gravity = -1;
 
         // ConstraintLayout attributes
         public float widthPercent = -1f;
         public float heightPercent = -1f;
         public float horizontalBias = 0.5f;
+        public float verticalBias = 0.5f;
         public String startToStartOf;
         public String startToEndOf;
         public String endToEndOf;
@@ -47,6 +49,7 @@ public class ViewGroup extends View {
         if (child.getLayoutParams() == null) {
             child.setLayoutParams(new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
         }
+        child.setParentInternal(this);
         children.add(child);
         requestLayout();
     }
@@ -122,13 +125,26 @@ public class ViewGroup extends View {
         return null;
     }
 
-
     public static class MarginLayoutParams extends LayoutParams {
         public int leftMargin, topMargin, rightMargin, bottomMargin;
         public MarginLayoutParams(int width, int height) { super(width, height); }
         public MarginLayoutParams(LayoutParams source) {
             super(source != null ? source.width : WRAP_CONTENT, source != null ? source.height : WRAP_CONTENT);
             if (source != null) {
+                this.weight = source.weight;
+                this.gravity = source.gravity;
+                this.horizontalBias = source.horizontalBias;
+                this.verticalBias = source.verticalBias;
+                this.widthPercent = source.widthPercent;
+                this.heightPercent = source.heightPercent;
+                this.startToStartOf = source.startToStartOf;
+                this.startToEndOf = source.startToEndOf;
+                this.endToEndOf = source.endToEndOf;
+                this.endToStartOf = source.endToStartOf;
+                this.topToTopOf = source.topToTopOf;
+                this.topToBottomOf = source.topToBottomOf;
+                this.bottomToBottomOf = source.bottomToBottomOf;
+                this.bottomToTopOf = source.bottomToTopOf;
                 this.marginLeft = source.marginLeft; this.marginTop = source.marginTop;
                 this.marginRight = source.marginRight; this.marginBottom = source.marginBottom;
                 this.leftMargin = source.marginLeft; this.topMargin = source.marginTop;
@@ -186,20 +202,13 @@ public class ViewGroup extends View {
     public void setClipChildren(boolean clipChildren) {}
     public void setClipToPadding(boolean clipToPadding) {}
 
-
-
     public void requestDisallowInterceptTouchEvent(boolean disallowIntercept) {}
     public boolean onInterceptTouchEvent(MotionEvent ev) { return false; }
-
-
 
     public static final int FOCUS_BLOCK_DESCENDANTS = 0x60000;
     private int descendantFocusability = 0;
     public int getDescendantFocusability() { return descendantFocusability; }
     public void setDescendantFocusability(int focusability) { this.descendantFocusability = focusability; }
 
-
-
     public void removeAllViewsInLayout() { removeAllViews(); }
-
 }

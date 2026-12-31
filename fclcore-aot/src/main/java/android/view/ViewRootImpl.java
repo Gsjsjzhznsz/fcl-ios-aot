@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Native Android ViewRootImpl running inside OpenJDK 17 on iOS.
  * Uses dirty-flag + 16ms frame coalescing so rapid property mutations or 120Hz touch moves
  * collapse into a single measure/layout/draw pass (and draw-only passes skip relayout).
- * Also maintains a Dialog overlay stack and post-layout runnable queue matching Android's View.post().
+ * Also maintains a Dialog overlay stack with Material card framing and post-layout runnable queue.
  */
 public final class ViewRootImpl {
     private static final class OverlayEntry {
@@ -158,7 +158,7 @@ public final class ViewRootImpl {
             View ov = topOverlay.view;
             vr.inBatch = true;
             try {
-                if (xDp >= ov.getLeft() && xDp <= ov.getRight() && yDp >= ov.getTop() && yDp <= ov.getBottom()) {
+                if (xDp >= ov.getLeft() - 16 && xDp <= ov.getRight() + 16 && yDp >= ov.getTop() - 16 && yDp <= ov.getBottom() + 16) {
                     MotionEvent local = new MotionEvent(action, xDp - ov.getLeft(), yDp - ov.getTop());
                     ov.dispatchTouchEvent(local);
                 } else if (action == MotionEvent.ACTION_UP && topOverlay.onBackdropDismiss != null) {
@@ -228,13 +228,17 @@ public final class ViewRootImpl {
 
                 for (OverlayEntry entry : overlays) {
                     View ov = entry.view;
-                    int maxW = (int) (surfaceWidthDp * 0.82f);
-                    int maxH = (int) (surfaceHeightDp * 0.82f);
+                    int maxW = Math.min(540, (int) (surfaceWidthDp * 0.72f));
+                    int maxH = Math.min(620, (int) (surfaceHeightDp * 0.78f));
                     ov.measure(
                         View.MeasureSpec.makeMeasureSpec(maxW, View.MeasureSpec.AT_MOST),
                         View.MeasureSpec.makeMeasureSpec(maxH, View.MeasureSpec.AT_MOST));
-                    int ow = Math.max(240, Math.min(maxW, ov.getMeasuredWidth()));
-                    int oh = Math.max(120, Math.min(maxH, ov.getMeasuredHeight()));
+                    int ow = Math.max(300, Math.min(maxW, ov.getMeasuredWidth()));
+                    int oh = Math.max(140, Math.min(maxH, ov.getMeasuredHeight()));
+                    // Re-measure with exact card size so child constraints (like right-aligned buttons) settle cleanly
+                    ov.measure(
+                        View.MeasureSpec.makeMeasureSpec(ow, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(oh, View.MeasureSpec.EXACTLY));
                     int ox = (surfaceWidthDp - ow) / 2;
                     int oy = (surfaceHeightDp - oh) / 2;
                     ov.layout(ox, oy, ox + ow, oy + oh);
@@ -255,8 +259,16 @@ public final class ViewRootImpl {
             Canvas canvas = new Canvas();
             rootView.draw(canvas);
             for (OverlayEntry entry : overlays) {
-                canvas.drawRoundRect(0, 0, surfaceWidthDp, surfaceHeightDp, 0, 0, 0x88000000);
+                canvas.drawRoundRect(0, 0, surfaceWidthDp, surfaceHeightDp, 0, 0, 0x80000000);
                 View ov = entry.view;
+                int pad = 16;
+                float cl = ov.getLeft() - pad;
+                float ct = ov.getTop() - pad;
+                float cr = ov.getRight() + pad;
+                float cb = ov.getBottom() + pad;
+                // Material dialog card surface + subtle border
+                canvas.drawRoundRect(cl, ct, cr, cb, 14f, 14f, 0xFAFFFFFF);
+                canvas.strokeRoundRect(cl, ct, cr, cb, 14f, 14f, 0x26000000, 1f);
                 canvas.save();
                 canvas.translate(ov.getLeft(), ov.getTop());
                 canvas.clipRect(0, 0, ov.getWidth(), ov.getHeight());

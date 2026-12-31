@@ -391,12 +391,20 @@ public class View {
     public android.graphics.drawable.Drawable getBackground() { return backgroundDrawable; }
     public void setBackgroundResource(int resid) {
         String name = com.tungsten.fcl.RMap.drawableToName(resid);
-        if (name != null) setBackgroundDrawableName(name);
+        if (name != null) {
+            if (!LayoutInflater.applyShapeDrawable(this, name)) {
+                setBackgroundDrawableName(name);
+            }
+        }
         invalidate();
     }
     public void setBackgroundTintList(android.content.res.ColorStateList tint) {
         this.backgroundTintList = tint;
-        if (tint != null) this.backgroundColor = tint.getDefaultColor();
+        if (tint != null) {
+            int c = tint.getDefaultColor();
+            this.backgroundColor = c;
+            ensureGradientBackground().setColor(c);
+        }
         invalidate();
     }
     public android.content.res.ColorStateList getBackgroundTintList() { return backgroundTintList; }

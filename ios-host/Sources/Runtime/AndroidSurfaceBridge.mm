@@ -592,23 +592,53 @@ Java_android_graphics_Canvas_nDrawText(JNIEnv *env, jclass clazz, jstring jtext,
         (__bridge id)kCTFontAttributeName: (__bridge id)font,
         (__bridge id)kCTForegroundColorAttributeName: (__bridge id)cgColor
     };
-    CFAttributedStringRef attrStr = CFAttributedStringCreate(kCFAllocatorDefault, (__bridge CFStringRef)str, (__bridge CFDictionaryRef)attrs);
-    CTLineRef line = CTLineCreateWithAttributedString(attrStr);
-
-    CGFloat ascent = 0, descent = 0, leading = 0;
-    double lineWidth = CTLineGetTypographicBounds(line, &ascent, &descent, &leading);
-    CGFloat drawX = x;
-    if (align == 1 && maxW > 0) drawX = x + MAX(0, (maxW - (CGFloat)lineWidth) * 0.5);
-    else if (align == 2 && maxW > 0) drawX = x + MAX(0, maxW - (CGFloat)lineWidth);
+    NSArray<NSString *> *paragraphs = [str componentsSeparatedByString:@"\n"];
+    CGFloat curY = y;
+    CGFloat defaultLineH = MAX(textSize * 1.35, 14.0);
 
     CGContextSaveGState(gCanvasCtx);
     CGContextSetTextMatrix(gCanvasCtx, CGAffineTransformMakeScale(1.0, -1.0));
-    CGContextSetTextPosition(gCanvasCtx, drawX, y + ascent);
-    CTLineDraw(line, gCanvasCtx);
+    for (NSString *para in paragraphs) {
+        if (para.length == 0) {
+            curY += defaultLineH;
+            continue;
+        }
+        CFAttributedStringRef attrStr = CFAttributedStringCreate(kCFAllocatorDefault, (__bridge CFStringRef)para, (__bridge CFDictionaryRef)attrs);
+        if (maxW > 1.0f) {
+            CTTypesetterRef ts = CTTypesetterCreateWithAttributedString(attrStr);
+            CFIndex start = 0;
+            CFIndex len = CFAttributedStringGetLength(attrStr);
+            while (start < len) {
+                CFIndex count = CTTypesetterSuggestLineBreak(ts, start, (double)maxW);
+                if (count <= 0) count = 1;
+                CTLineRef line = CTTypesetterCreateLine(ts, CFRangeMake(start, count));
+                CGFloat ascent = 0, descent = 0, leading = 0;
+                double lineWidth = CTLineGetTypographicBounds(line, &ascent, &descent, &leading);
+                CGFloat drawX = x;
+                if (align == 1) drawX = x + MAX(0, (maxW - (CGFloat)lineWidth) * 0.5);
+                else if (align == 2) drawX = x + MAX(0, maxW - (CGFloat)lineWidth);
+                CGContextSetTextPosition(gCanvasCtx, drawX, curY + ascent);
+                CTLineDraw(line, gCanvasCtx);
+                CFRelease(line);
+                curY += MAX(defaultLineH, ascent + descent + leading);
+                start += count;
+            }
+            CFRelease(ts);
+        } else {
+            CTLineRef line = CTLineCreateWithAttributedString(attrStr);
+            CGFloat ascent = 0, descent = 0, leading = 0;
+            double lineWidth = CTLineGetTypographicBounds(line, &ascent, &descent, &leading);
+            CGFloat drawX = x;
+            if (align == 1 && maxW > 0) drawX = x + MAX(0, (maxW - (CGFloat)lineWidth) * 0.5);
+            else if (align == 2 && maxW > 0) drawX = x + MAX(0, maxW - (CGFloat)lineWidth);
+            CGContextSetTextPosition(gCanvasCtx, drawX, curY + ascent);
+            CTLineDraw(line, gCanvasCtx);
+            CFRelease(line);
+            curY += MAX(defaultLineH, ascent + descent + leading);
+        }
+        CFRelease(attrStr);
+    }
     CGContextRestoreGState(gCanvasCtx);
-
-    CFRelease(line);
-    CFRelease(attrStr);
     CGColorRelease(cgColor);
 }
 
