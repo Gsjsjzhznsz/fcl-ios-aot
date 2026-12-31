@@ -36,7 +36,6 @@ sourceSets {
             srcDir("../build/extracted-fclcore/src/main/java")
         }
         resources {
-            srcDir("src/main/resources")
             srcDir("../build/extracted-fclcore/src/main/resources")
         }
     }
@@ -64,6 +63,10 @@ dependencies {
 
 tasks.withType<JavaCompile>().configureEach {
     options.encoding = "UTF-8"
+}
+
+tasks.withType<ProcessResources>().configureEach {
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 }
 
 tasks.register<Jar>("fatJar") {
