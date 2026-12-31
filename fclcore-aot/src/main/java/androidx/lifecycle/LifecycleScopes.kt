@@ -5,7 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 
 val LifecycleOwner.lifecycleScope: CoroutineScope
-    get() = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    get() = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
 val ViewModel.viewModelScope: CoroutineScope
-    get() = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    get() = CoroutineScope(SupervisorJob() + Dispatchers.Main)
