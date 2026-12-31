@@ -417,15 +417,17 @@ public final class LayoutInflater {
             w = 42;
             h = 42;
         }
-        ViewGroup.LayoutParams lp = new ViewGroup.LayoutParams(w, h);
+        ConstraintLayout.LayoutParams lp = new ConstraintLayout.LayoutParams(w, h);
 
         int m = (int) parseDimen(el.getAttribute("android:layout_margin"), 0);
         int mh = (int) parseDimen(el.getAttribute("android:layout_marginHorizontal"), m);
         int mv = (int) parseDimen(el.getAttribute("android:layout_marginVertical"), m);
-        lp.marginLeft = (int) parseDimen(el.getAttribute("android:layout_marginStart"), mh);
-        lp.marginRight = (int) parseDimen(el.getAttribute("android:layout_marginEnd"), mh);
-        lp.marginTop = (int) parseDimen(el.getAttribute("android:layout_marginTop"), mv);
-        lp.marginBottom = (int) parseDimen(el.getAttribute("android:layout_marginBottom"), mv);
+        lp.setMargins(
+            (int) parseDimen(el.getAttribute("android:layout_marginStart"), mh),
+            (int) parseDimen(el.getAttribute("android:layout_marginTop"), mv),
+            (int) parseDimen(el.getAttribute("android:layout_marginEnd"), mh),
+            (int) parseDimen(el.getAttribute("android:layout_marginBottom"), mv)
+        );
 
         String wPct = el.getAttribute("app:layout_constraintWidth_percent");
         if (!wPct.isEmpty()) { try { lp.widthPercent = Float.parseFloat(wPct); } catch (Exception ignored) {} }

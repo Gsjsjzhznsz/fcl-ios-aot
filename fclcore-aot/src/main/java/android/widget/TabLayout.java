@@ -9,6 +9,8 @@ import java.util.List;
 
 /**
  * Native FCLTabLayout rendering upstream TabItem icons & labels with active indicator bar.
+ * Wraps TabCells inside a horizontal LinearLayout child (getChildAt(0)) to match Material TabLayout's
+ * SlidingTabIndicator ViewGroup structure expected by DownloadUI.onCreate().
  */
 public class TabLayout extends LinearLayout {
 
@@ -16,16 +18,29 @@ public class TabLayout extends LinearLayout {
         void onTabSelected(int position);
     }
 
+    private final LinearLayout slidingTabStrip;
     private final List<TabCell> tabs = new ArrayList<>();
     private int selectedIndex = 0;
     private OnTabSelectedListener listener;
 
     public TabLayout(Context context) {
-        super(context);
+        this(context, null);
+    }
+
+    public TabLayout(Context context, android.util.AttributeSet attrs) {
+        this(context, attrs, 0);
+    }
+
+    public TabLayout(Context context, android.util.AttributeSet attrs, int defStyleAttr) {
+        super(context, attrs, defStyleAttr);
         setOrientation(HORIZONTAL);
         setBackgroundColor(0xE8FFFFFF);
         setBackgroundCornerRadius(10f);
         setPadding(6, 4, 6, 4);
+        this.slidingTabStrip = new LinearLayout(context);
+        this.slidingTabStrip.setOrientation(HORIZONTAL);
+        this.slidingTabStrip.setLayoutParams(new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        super.addView(this.slidingTabStrip);
     }
 
     public void setOnTabSelectedListener(OnTabSelectedListener l) {
@@ -48,7 +63,7 @@ public class TabLayout extends LinearLayout {
         cell.setLayoutParams(lp);
         cell.setOnClickListener(v -> selectTab(idx, true));
         tabs.add(cell);
-        addView(cell);
+        slidingTabStrip.addView(cell);
         updateSelectionVisuals();
     }
 
@@ -122,9 +137,4 @@ public class TabLayout extends LinearLayout {
             }
         }
     }
-
-
-    public TabLayout(Context context, android.util.AttributeSet attrs) { super(context, attrs); }
-    public TabLayout(Context context, android.util.AttributeSet attrs, int defStyleAttr) { super(context, attrs, defStyleAttr); }
-
 }
