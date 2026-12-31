@@ -64,15 +64,47 @@ public class Canvas {
     public void drawCircle(float cx, float cy, float radius, Paint paint) {
         if (paint != null) drawRoundRect(cx - radius, cy - radius, cx + radius, cy + radius, radius, radius, paint);
     }
-    public void drawLine(float startX, float startY, float stopX, float stopY, Paint paint) {}
-    public void drawPath(Path path, Paint paint) {}
+    public void drawLine(float startX, float startY, float stopX, float stopY, Paint paint) {
+        if (paint != null) {
+            float sw = Math.max(1f, paint.getStrokeWidth());
+            float l = Math.min(startX, stopX);
+            float t = Math.min(startY, stopY);
+            float r = Math.max(startX, stopX);
+            float b = Math.max(startY, stopY);
+            if (r - l < sw) r = l + sw;
+            if (b - t < sw) b = t + sw;
+            nDrawRoundRect(l, t, r, b, 0f, 0f, paint.getColor(), false, 0f);
+        }
+    }
+    public void drawPath(Path path, Paint paint) {
+        if (path == null || paint == null || path.isEmpty()) return;
+        float l = path.getMinX(), t = path.getMinY(), r = path.getMaxX(), b = path.getMaxY();
+        float w = r - l, h = b - t;
+        if (w <= 0f || h <= 0f) return;
+        float radius = path.getCornerRadius();
+        if (radius <= 0f && path.hasArc()) {
+            radius = Math.min(w, h) * 0.5f;
+        }
+        drawRoundRect(l, t, r, b, radius, radius, paint);
+    }
 
     public void drawText(String text, float x, float y, float maxW, float textSize, int argb, boolean bold, int align) {
         if (text == null || text.isEmpty()) return;
         nDrawText(text, x, y, maxW, textSize, argb, bold, align);
     }
     public void drawText(String text, float x, float y, Paint paint) {
-        if (text != null && paint != null) drawText(text, x, y, 4096f, paint.getTextSize(), paint.getColor(), false, ALIGN_LEFT);
+        if (text == null || text.isEmpty() || paint == null) return;
+        float sz = paint.getTextSize();
+        float measured = measureTextWidth(text, sz, false);
+        float drawX = x;
+        if (paint.getTextAlign() == Paint.Align.CENTER) {
+            drawX = x - measured * 0.5f;
+        } else if (paint.getTextAlign() == Paint.Align.RIGHT) {
+            drawX = x - measured;
+        }
+        // Android Canvas.drawText y is the text baseline; convert to top-left for CoreText nDrawText
+        float drawY = y - sz * 0.88f;
+        drawText(text, drawX, drawY, Math.max(measured + 8f, 64f), sz, paint.getColor(), false, ALIGN_LEFT);
     }
     public void drawText(CharSequence text, int start, int end, float x, float y, Paint paint) {
         if (text != null) drawText(text.subSequence(start, end).toString(), x, y, paint);
@@ -103,13 +135,16 @@ public class Canvas {
         String key = textSize + "|" + (bold ? '1' : '0') + "|" + text;
         Float cached = TEXT_WIDTH_CACHE.get(key);
         if (cached != null) return cached;
-        float w = nMeasureTextWidth(text, textSize, bold);
+        float w;
+        try {
+            w = nMeasureTextWidth(text, textSize, bold);
+        } catch (UnsatisfiedLinkError e) {
+            w = text.length() * textSize * 0.7f;
+        }
         if (TEXT_WIDTH_CACHE.size() > 2048) TEXT_WIDTH_CACHE.clear();
         TEXT_WIDTH_CACHE.put(key, w);
         return w;
     }
 
-
     public void drawRGB(int r, int g, int b) { drawColor(0xFF000000 | ((r & 0xFF) << 16) | ((g & 0xFF) << 8) | (b & 0xFF)); }
-
 }

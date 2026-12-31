@@ -12,6 +12,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 import com.tungsten.fcl.FCLApp;
 import com.tungsten.fcl.activity.MainActivity;
+import com.tungsten.fcl.util.LegalAgreement;
 import com.tungsten.fclauncher.utils.FCLPath;
 import java.io.PrintWriter;
 import java.io.StringWriter;
@@ -52,6 +53,14 @@ public final class FCLBootstrap {
             FCLPath.loadPaths(app);
             UIKitNativeBridge.nLog("FCLBootstrap", "FCLPath initialized: FILES_DIR=" + FCLPath.FILES_DIR);
 
+            // 2b. Mark LegalAgreement accepted & skip Android-only POST_NOTIFICATIONS dialog on iOS
+            // so MainActivity.onCreate() does not early-return to SplashActivity before UIManager.init().
+            LegalAgreement.accept(app);
+            app.getSharedPreferences("launcher", Context.MODE_PRIVATE)
+               .edit()
+               .putBoolean("check_notification_permission", false)
+               .apply();
+
             // 3. Instantiate and launch REAL upstream MainActivity (UIManager + all 8 UIs)
             ViewRootImpl.beginBatch();
             try {
@@ -77,7 +86,9 @@ public final class FCLBootstrap {
 
                 View content = mainActivity.getContentView();
                 if (content != null) {
-                    content.setBackgroundDrawableName("background_light");
+                    if (content.getBackgroundDrawableName() == null) {
+                        content.setBackgroundDrawableName("background_light");
+                    }
                     ViewRootImpl.getInstance().setView(content);
                     UIKitNativeBridge.nLog("FCLBootstrap", "Attached real upstream MainActivity root view: " + content.getClass().getName());
                 } else {
@@ -95,7 +106,6 @@ public final class FCLBootstrap {
             String stack = sw.toString();
             UIKitNativeBridge.nLog("FCLBootstrap", "FATAL BOOT ERROR:\n" + stack);
 
-            // Display diagnostic error view on screen if MainActivity threw during boot
             Context ctx = new Context();
             LinearLayout errBox = new LinearLayout(ctx);
             errBox.setOrientation(LinearLayout.VERTICAL);

@@ -1,6 +1,10 @@
 package android.view;
 
 import android.graphics.Canvas;
+import android.os.Handler;
+import android.os.Looper;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -10,8 +14,18 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Native Android ViewRootImpl running inside OpenJDK 17 on iOS.
  * Uses dirty-flag + 16ms frame coalescing so rapid property mutations or 120Hz touch moves
  * collapse into a single measure/layout/draw pass (and draw-only passes skip relayout).
+ * Also maintains a Dialog overlay stack and post-layout runnable queue matching Android's View.post().
  */
 public final class ViewRootImpl {
+    private static final class OverlayEntry {
+        final View view;
+        final Runnable onBackdropDismiss;
+        OverlayEntry(View view, Runnable onBackdropDismiss) {
+            this.view = view;
+            this.onBackdropDismiss = onBackdropDismiss;
+        }
+    }
+
     private static ViewRootImpl instance;
     private View rootView;
     private int surfaceWidthDp = 0;
@@ -23,6 +37,11 @@ public final class ViewRootImpl {
     private final AtomicBoolean needsDraw = new AtomicBoolean(true);
     private final AtomicBoolean frameScheduled = new AtomicBoolean(false);
     private volatile boolean inBatch = false;
+    private volatile boolean initialLayoutDone = false;
+
+    private final List<Runnable> pendingPostLayout = new ArrayList<>();
+    private final List<OverlayEntry> overlays = new ArrayList<>();
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private final ScheduledExecutorService frameScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "FCL-UI-Choreographer");
@@ -51,6 +70,49 @@ public final class ViewRootImpl {
         try {
             nRegisterNativeCallbacks();
         } catch (UnsatisfiedLinkError ignored) {}
+        scheduleFrame(0);
+    }
+
+    public static void postWhenLaidOut(Runnable action) {
+        if (action == null) return;
+        ViewRootImpl vr = getInstance();
+        if (vr.initialLayoutDone) {
+            vr.mainHandler.post(action);
+            return;
+        }
+        synchronized (vr.pendingPostLayout) {
+            if (vr.initialLayoutDone) {
+                vr.mainHandler.post(action);
+            } else {
+                vr.pendingPostLayout.add(action);
+            }
+        }
+    }
+
+    public void pushOverlay(View view, Runnable onBackdropDismiss) {
+        if (view == null) return;
+        synchronized (renderLock) {
+            for (int i = overlays.size() - 1; i >= 0; i--) {
+                if (overlays.get(i).view == view) overlays.remove(i);
+            }
+            overlays.add(new OverlayEntry(view, onBackdropDismiss));
+            needsLayout.set(true);
+            needsDraw.set(true);
+        }
+        scheduleFrame(0);
+    }
+
+    public void popOverlay(View view) {
+        if (view == null) return;
+        synchronized (renderLock) {
+            for (int i = overlays.size() - 1; i >= 0; i--) {
+                if (overlays.get(i).view == view) {
+                    overlays.remove(i);
+                }
+            }
+            needsLayout.set(true);
+            needsDraw.set(true);
+        }
         scheduleFrame(0);
     }
 
@@ -85,8 +147,30 @@ public final class ViewRootImpl {
     public static void dispatchTouchFromNative(int action, float xDp, float yDp) {
         ViewRootImpl vr = getInstance();
         View root;
+        OverlayEntry topOverlay = null;
         synchronized (vr.renderLock) {
             root = vr.rootView;
+            if (!vr.overlays.isEmpty()) {
+                topOverlay = vr.overlays.get(vr.overlays.size() - 1);
+            }
+        }
+        if (topOverlay != null) {
+            View ov = topOverlay.view;
+            vr.inBatch = true;
+            try {
+                if (xDp >= ov.getLeft() && xDp <= ov.getRight() && yDp >= ov.getTop() && yDp <= ov.getBottom()) {
+                    MotionEvent local = new MotionEvent(action, xDp - ov.getLeft(), yDp - ov.getTop());
+                    ov.dispatchTouchEvent(local);
+                } else if (action == MotionEvent.ACTION_UP && topOverlay.onBackdropDismiss != null) {
+                    topOverlay.onBackdropDismiss.run();
+                }
+            } finally {
+                vr.inBatch = false;
+            }
+            if (vr.needsDraw.get() || vr.needsLayout.get()) {
+                vr.scheduleFrame(action == MotionEvent.ACTION_MOVE ? 12 : 0);
+            }
+            return;
         }
         if (root != null) {
             vr.inBatch = true;
@@ -129,6 +213,7 @@ public final class ViewRootImpl {
     }
 
     public void performTraversals() {
+        List<Runnable> toFlush = null;
         synchronized (renderLock) {
             if (rootView == null || surfaceWidthDp <= 0 || surfaceHeightDp <= 0) return;
             boolean doLayout = needsLayout.getAndSet(false);
@@ -140,12 +225,50 @@ public final class ViewRootImpl {
                 int hSpec = View.MeasureSpec.makeMeasureSpec(surfaceHeightDp, View.MeasureSpec.EXACTLY);
                 rootView.measure(wSpec, hSpec);
                 rootView.layout(0, 0, surfaceWidthDp, surfaceHeightDp);
+
+                for (OverlayEntry entry : overlays) {
+                    View ov = entry.view;
+                    int maxW = (int) (surfaceWidthDp * 0.82f);
+                    int maxH = (int) (surfaceHeightDp * 0.82f);
+                    ov.measure(
+                        View.MeasureSpec.makeMeasureSpec(maxW, View.MeasureSpec.AT_MOST),
+                        View.MeasureSpec.makeMeasureSpec(maxH, View.MeasureSpec.AT_MOST));
+                    int ow = Math.max(240, Math.min(maxW, ov.getMeasuredWidth()));
+                    int oh = Math.max(120, Math.min(maxH, ov.getMeasuredHeight()));
+                    int ox = (surfaceWidthDp - ow) / 2;
+                    int oy = (surfaceHeightDp - oh) / 2;
+                    ov.layout(ox, oy, ox + ow, oy + oh);
+                }
+
+                if (!initialLayoutDone) {
+                    initialLayoutDone = true;
+                    synchronized (pendingPostLayout) {
+                        if (!pendingPostLayout.isEmpty()) {
+                            toFlush = new ArrayList<>(pendingPostLayout);
+                            pendingPostLayout.clear();
+                        }
+                    }
+                }
             }
 
             Canvas.nBeginFrame(surfaceWidthDp, surfaceHeightDp, density);
             Canvas canvas = new Canvas();
             rootView.draw(canvas);
+            for (OverlayEntry entry : overlays) {
+                canvas.drawRoundRect(0, 0, surfaceWidthDp, surfaceHeightDp, 0, 0, 0x88000000);
+                View ov = entry.view;
+                canvas.save();
+                canvas.translate(ov.getLeft(), ov.getTop());
+                canvas.clipRect(0, 0, ov.getWidth(), ov.getHeight());
+                ov.draw(canvas);
+                canvas.restore();
+            }
             Canvas.nEndFrame();
+        }
+        if (toFlush != null) {
+            for (Runnable r : toFlush) {
+                mainHandler.post(r);
+            }
         }
     }
 }

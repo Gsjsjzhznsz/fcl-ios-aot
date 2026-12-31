@@ -6,6 +6,7 @@ import android.os.Bundle;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.View;
+import android.view.ViewRootImpl;
 import android.view.Window;
 
 public class Dialog implements DialogInterface, androidx.lifecycle.LifecycleOwner {
@@ -94,12 +95,18 @@ public class Dialog implements DialogInterface, androidx.lifecycle.LifecycleOwne
             onStart();
         }
         showing = true;
+        if (contentView != null) {
+            ViewRootImpl.getInstance().pushOverlay(contentView, cancelable ? this::cancel : null);
+        }
     }
 
     @Override
     public void dismiss() {
         if (showing) {
             showing = false;
+            if (contentView != null) {
+                ViewRootImpl.getInstance().popOverlay(contentView);
+            }
             onStop();
             if (dismissListener != null) {
                 dismissListener.onDismiss(this);
@@ -119,5 +126,7 @@ public class Dialog implements DialogInterface, androidx.lifecycle.LifecycleOwne
         return false;
     }
 
-    public void onWindowFocusChanged(boolean hasFocus) {}
+    public void onBackPressed() {
+        if (cancelable) cancel();
+    }
 }

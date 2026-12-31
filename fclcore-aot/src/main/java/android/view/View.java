@@ -145,14 +145,17 @@ public class View {
     protected void onLayout(boolean changed, int l, int t, int r, int b) {}
 
     public void draw(Canvas canvas) {
-        if (visibility != VISIBLE) return;
+        if (visibility != VISIBLE || alpha <= 0.01f) return;
         int w = getWidth(), h = getHeight();
         if (w <= 0 || h <= 0) return;
 
         if (backgroundDrawableName != null) {
             canvas.drawDrawable(backgroundDrawableName, 0, 0, w, h, Canvas.SCALE_CENTER_CROP, 0);
         }
-        if (backgroundColor != 0) {
+        if (backgroundDrawable != null) {
+            backgroundDrawable.setBounds(0, 0, w, h);
+            backgroundDrawable.draw(canvas);
+        } else if (backgroundColor != 0) {
             int col = pressed ? darken(backgroundColor) : backgroundColor;
             canvas.drawRoundRect(0, 0, w, h, backgroundCornerRadius, backgroundCornerRadius, col);
         }
@@ -166,6 +169,7 @@ public class View {
 
     public boolean dispatchTouchEvent(MotionEvent event) {
         if (visibility != VISIBLE) return false;
+        if (onTouchListener != null && onTouchListener.onTouch(this, event)) return true;
         return onTouchEvent(event);
     }
 
@@ -327,7 +331,7 @@ public class View {
     public ViewPropertyAnimator animate() { return viewPropertyAnimator; }
 
     public boolean post(Runnable action) {
-        if (action != null) new android.os.Handler(android.os.Looper.getMainLooper()).post(action);
+        if (action != null) ViewRootImpl.postWhenLaidOut(action);
         return true;
     }
     public boolean postDelayed(Runnable action, long delayMillis) {

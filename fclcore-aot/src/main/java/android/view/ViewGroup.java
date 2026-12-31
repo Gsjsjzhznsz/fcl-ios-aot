@@ -70,9 +70,9 @@ public class ViewGroup extends View {
     protected void dispatchDraw(Canvas canvas) {
         for (int i = 0; i < children.size(); i++) {
             View child = children.get(i);
-            if (child.getVisibility() != VISIBLE) continue;
+            if (child.getVisibility() != VISIBLE || child.getAlpha() <= 0.01f) continue;
             canvas.save();
-            canvas.translate(child.getLeft(), child.getTop());
+            canvas.translate(child.getLeft() + child.getTranslationX(), child.getTop() + child.getTranslationY());
             canvas.clipRect(0, 0, child.getWidth(), child.getHeight());
             child.draw(canvas);
             canvas.restore();

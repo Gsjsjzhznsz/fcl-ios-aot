@@ -1,7 +1,9 @@
 package androidx.viewpager2.widget;
 
 import android.content.Context;
+import android.graphics.Canvas;
 import android.util.AttributeSet;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import androidx.annotation.NonNull;
@@ -36,17 +38,25 @@ public class ViewPager2 extends ViewGroup {
     private final List<OnPageChangeCallback> callbacks = new ArrayList<>();
     private final RecyclerView internalRecyclerView;
     private RecyclerView.ViewHolder currentHolder;
+    private View currentPageView;
 
     public ViewPager2(Context context) { this(context, null); }
     public ViewPager2(Context context, AttributeSet attrs) {
         super(context, attrs);
         this.internalRecyclerView = new RecyclerView(context);
+        super.addView(this.internalRecyclerView);
     }
 
     public void setAdapter(@Nullable RecyclerView.Adapter adapter) {
         this.adapter = adapter;
         if (adapter != null && adapter.getItemCount() > 0) {
-            mountPage(Math.min(currentItem, adapter.getItemCount() - 1));
+            currentItem = Math.min(Math.max(0, currentItem), adapter.getItemCount() - 1);
+            mountPage(currentItem);
+        } else {
+            currentPageView = null;
+            currentHolder = null;
+            requestLayout();
+            invalidate();
         }
     }
 
@@ -69,7 +79,10 @@ public class ViewPager2 extends ViewGroup {
     @SuppressWarnings("unchecked")
     private void mountPage(int position) {
         if (adapter == null || position < 0 || position >= adapter.getItemCount()) return;
-        removeAllViews();
+        if (currentPageView != null) {
+            currentPageView.setParentInternal(null);
+            currentPageView = null;
+        }
         int viewType = adapter.getItemViewType(position);
         RecyclerView.ViewHolder vh = adapter.onCreateViewHolder(this, viewType);
         adapter.onBindViewHolder(vh, position);
@@ -77,7 +90,8 @@ public class ViewPager2 extends ViewGroup {
         if (vh != null && vh.itemView != null) {
             vh.itemView.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            addView(vh.itemView);
+            vh.itemView.setParentInternal(this);
+            currentPageView = vh.itemView;
         }
         requestLayout();
         invalidate();
@@ -92,7 +106,12 @@ public class ViewPager2 extends ViewGroup {
     public void setPageTransformer(@Nullable PageTransformer transformer) {}
 
     public void registerOnPageChangeCallback(@NonNull OnPageChangeCallback callback) {
-        if (!callbacks.contains(callback)) callbacks.add(callback);
+        if (!callbacks.contains(callback)) {
+            callbacks.add(callback);
+            if (adapter != null && adapter.getItemCount() > 0) {
+                callback.onPageSelected(currentItem);
+            }
+        }
     }
 
     public void unregisterOnPageChangeCallback(@NonNull OnPageChangeCallback callback) {
@@ -101,7 +120,7 @@ public class ViewPager2 extends ViewGroup {
 
     @Override
     public View getChildAt(int index) {
-        if (index == 0 && getChildCount() == 0) return internalRecyclerView;
+        if (index == 0) return internalRecyclerView;
         return super.getChildAt(index);
     }
 
@@ -109,12 +128,10 @@ public class ViewPager2 extends ViewGroup {
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         int w = MeasureSpec.getSize(widthMeasureSpec);
         int h = MeasureSpec.getSize(heightMeasureSpec);
-        for (int i = 0; i < getChildCount(); i++) {
-            View c = super.getChildAt(i);
-            if (c != null && c.getVisibility() != GONE) {
-                c.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
-                          MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY));
-            }
+        if (currentPageView != null && currentPageView.getVisibility() != GONE) {
+            currentPageView.measure(
+                MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY));
         }
         setMeasuredDimension(w, h);
     }
@@ -123,11 +140,40 @@ public class ViewPager2 extends ViewGroup {
     protected void onLayout(boolean changed, int l, int t, int r, int b) {
         int w = r - l;
         int h = b - t;
-        for (int i = 0; i < getChildCount(); i++) {
-            View c = super.getChildAt(i);
-            if (c != null && c.getVisibility() != GONE) {
-                c.layout(0, 0, w, h);
-            }
+        if (currentPageView != null && currentPageView.getVisibility() != GONE) {
+            currentPageView.layout(0, 0, w, h);
         }
+    }
+
+    @Override
+    protected void dispatchDraw(Canvas canvas) {
+        if (currentPageView != null && currentPageView.getVisibility() == VISIBLE && currentPageView.getAlpha() > 0.01f) {
+            canvas.save();
+            canvas.translate(currentPageView.getLeft() + currentPageView.getTranslationX(),
+                             currentPageView.getTop() + currentPageView.getTranslationY());
+            canvas.clipRect(0, 0, currentPageView.getWidth(), currentPageView.getHeight());
+            currentPageView.draw(canvas);
+            canvas.restore();
+        }
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        if (visibility != VISIBLE) return false;
+        if (currentPageView != null && currentPageView.getVisibility() == VISIBLE) {
+            MotionEvent local = event.copyOffset(-currentPageView.getLeft(), -currentPageView.getTop());
+            if (currentPageView.dispatchTouchEvent(local)) return true;
+        }
+        return onTouchEvent(event);
+    }
+
+    @Override
+    public View findViewByStringId(String targetId) {
+        View self = super.findViewByStringId(targetId);
+        if (self != null) return self;
+        if (currentPageView != null) {
+            return currentPageView.findViewByStringId(targetId);
+        }
+        return null;
     }
 }
